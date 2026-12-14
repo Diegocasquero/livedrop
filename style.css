@@ -90,13 +90,13 @@ html.obs ::-webkit-scrollbar { display: none; }
 .stage.readonly .handle, .stage.readonly .item-label { display: none !important; }
 .stage.readonly .item { outline: none !important; }
 .studio-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; }
-.btn-transition {
-  background: #7f1d1d; border: 1px solid #ef4444; color: #fff; font: 800 13px Inter, sans-serif; letter-spacing: .03em;
-  padding: 9px 20px; border-radius: 10px; cursor: pointer;
+.drag-ghost { position: fixed !important; z-index: 100000; pointer-events: none; opacity: .85; outline: 2px solid #22c55e; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.scene-wrap.drop-ok .stage-preview { outline: 3px dashed #22c55e !important; }
+.scene-wrap { position: relative; }
+.scene-wrap.drop-ok::after {
+  content: "Suelta aquí para mandarlo al vivo"; position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+  font: 700 12px Inter, sans-serif; color: #fff; background: #15803d; padding: 5px 12px; border-radius: 999px; pointer-events: none; z-index: 5;
 }
-.btn-transition:hover { background: #991b1b; }
-.btn-transition.pending { animation: ldpulse 1.4s infinite; }
-@keyframes ldpulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,.6); } 70% { box-shadow: 0 0 0 10px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
 .btn:disabled { opacity: .4; cursor: default; }
 
 /* ---------- UI del panel ---------- */

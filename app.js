@@ -33,6 +33,9 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio';
 const MB = 1024 * 1024;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
+// Animaciones (se guardan por sala en rooms/{sala}/settings)
+const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
+const EASE = 'cubic-bezier(.22,.8,.24,1)';
 const ICON = { video: '🎬', image: '🖼️', audio: '🔊', text: '🔤' };
 const FONTS = {
   anton: "'Anton', Impact, sans-serif",
@@ -145,6 +148,7 @@ document.addEventListener('keydown', unlockAudio, true);
 class Stage {
   constructor(el, opts = {}) {
     this.el = el; this.opts = opts; this.nodes = new Map(); this.items = {}; this.scale = 1;
+    this.settings = { ...FX_DEFAULT }; this.fxAt = 0;      // fxAt = hora del último "pasar al vivo"
     new ResizeObserver(() => this.rescale()).observe(el);
     this.rescale();
     setInterval(() => this.syncAll(), 400);
@@ -154,20 +158,30 @@ class Stage {
     this.scale = (this.el.clientHeight || window.innerHeight) / 1080;
     for (const n of this.nodes.values()) if (n.type === 'text') this.applyText(n, this.items[n.id]);
   }
-  render(items) {
+  /* Duración de las animaciones para este cambio:
+   *  - justo después de "pasar al vivo" con efecto Desplazar → todo se desliza (posición, tamaño y fundido)
+   *  - en cualquier otro momento → solo fundido al aparecer/desaparecer (si está activado) */
+  timing() {
+    const s = this.settings, inMove = s.mode === 'move' && now() - this.fxAt < s.ms + 1500;
+    return { geo: inMove ? s.ms : 0, fade: inMove ? s.ms : (s.fade ? s.fadeMs : 0) };
+  }
+  render(items, fxAt) {
+    if (fxAt !== undefined) this.fxAt = fxAt || 0;
+    const T = this.timing();
+    const prev = this.items;
     this.items = items || {};
-    for (const id of [...this.nodes.keys()]) if (!this.items[id]) this.destroy(id);
+    for (const id of [...this.nodes.keys()]) if (!this.items[id]) this.destroy(id, prev[id]?.visible ? T.fade : 0);
     for (const [id, it] of Object.entries(this.items)) {
       let n = this.nodes.get(id);
       if (n && (n.type !== it.type || n.srcKey !== srcKey(it))) { this.destroy(id); n = null; }
       if (!n) n = this.create(id, it);
-      this.apply(n, it);
+      this.apply(n, it, T);
     }
   }
   create(id, it) {
     const wrap = document.createElement('div');
     wrap.className = `item item-${it.type}`; wrap.dataset.id = id;
-    const n = { id, type: it.type, wrap, media: null, textEl: null, srcKey: srcKey(it), lastSeek: -1e9 };
+    const n = { id, type: it.type, wrap, media: null, textEl: null, srcKey: srcKey(it), lastSeek: -1e9, fresh: true, hideT: 0 };
     if (it.type === 'image') {
       const img = document.createElement('img');
       img.className = 'media'; img.draggable = false; img.alt = '';
@@ -196,26 +210,59 @@ class Stage {
     this.el.append(wrap); this.nodes.set(id, n);
     return n;
   }
-  destroy(id) {
+  destroy(id, fadeMs = 0) {
     const n = this.nodes.get(id); if (!n) return;
-    if (n.media && n.media.pause) { try { n.media.pause(); n.media.removeAttribute('src'); n.media.load(); } catch {} }
-    n.wrap.remove(); this.nodes.delete(id);
+    this.nodes.delete(id);
+    const kill = () => {
+      if (n.media && n.media.pause) { try { n.media.pause(); n.media.removeAttribute('src'); n.media.load(); } catch {} }
+      n.wrap.remove();
+    };
+    if (fadeMs && !this.interactive && n.wrap.style.display !== 'none') {     // se desvanece antes de quitarse
+      n.wrap.style.transition = `opacity ${fadeMs}ms ease`; n.wrap.style.opacity = '0';
+      if (n.media?.pause) n.media.pause();
+      setTimeout(kill, fadeMs + 30);
+    } else kill();
   }
-  apply(n, it) {
+  apply(n, it, T = { geo: 0, fade: 0 }) {
     const w = n.wrap;
-    if (!this.opts.isDragging?.(n.id)) {
+    const geoTr = T.geo ? ['left', 'top', 'width', 'height'].map(p => `${p} ${T.geo}ms ${EASE}`) : [];
+    const setGeom = () => {
+      if (this.opts.isDragging?.(n.id)) return;
       w.style.left = it.x + '%'; w.style.top = it.y + '%';
       w.style.width = it.w + '%'; w.style.height = it.h + '%';
-    }
+    };
     w.style.zIndex = String(Math.round(it.z));
-    w.style.opacity = String(it.opacity);
     if (this.interactive) {
+      // panel: sin fundidos (respuesta inmediata); la vista "En vivo" del modo estudio sí muestra el desplazamiento
+      w.style.transition = this.opts.animate?.() && T.geo ? geoTr.join(',') : '';
+      n.fresh = false;
+      setGeom();
+      w.style.opacity = String(it.opacity);
       w.classList.toggle('is-hidden', !it.visible);
       w.classList.toggle('selected', this.opts.selected?.() === n.id);
       n.label.textContent = it.name || it.type;
       if (n.chip) n.chip.textContent = `🔊 ${it.name || 'Audio'}`;
     } else {
-      w.style.display = it.visible && it.type !== 'audio' ? '' : 'none';
+      const vis = it.visible && it.type !== 'audio';
+      if (n.fresh) {                                   // recién creado: aparece en su sitio desde opacidad 0
+        n.fresh = false; w.style.transition = 'none'; setGeom();
+        w.style.opacity = T.fade ? '0' : String(it.opacity);
+        w.style.display = vis ? '' : 'none';
+        void w.offsetWidth;
+      }
+      const tr = [...geoTr]; if (T.fade) tr.push(`opacity ${T.fade}ms ease`);
+      w.style.transition = tr.length ? tr.join(',') : 'none';
+      setGeom();
+      if (vis) {
+        clearTimeout(n.hideT);
+        if (w.style.display === 'none') { w.style.display = ''; if (T.fade) { w.style.opacity = '0'; void w.offsetWidth; } }
+        w.style.opacity = String(it.opacity);
+      } else if (w.style.display !== 'none') {
+        if (T.fade) {                                  // se desvanece y luego se oculta
+          w.style.opacity = '0'; clearTimeout(n.hideT);
+          n.hideT = setTimeout(() => { w.style.display = 'none'; }, T.fade + 30);
+        } else w.style.display = 'none';
+      }
     }
     if (n.media && it.type !== 'audio') n.media.style.objectFit = it.fit;
     if (n.type === 'text') this.applyText(n, it);
@@ -285,10 +332,11 @@ function bootObs() {
   const stage = new Stage($('#obs-stage'));
   const hint = $('#audio-hint');
   lockListeners.add(locked => { hint.hidden = !locked; if (!locked) stage.syncAll(); });
+  onValue(ref(db, rp('settings')), s => { stage.settings = { ...FX_DEFAULT, ...(s.val() || {}) }; });
   onValue(ref(db, rp('items')), snap => {
-    const items = {};
-    for (const [k, v] of Object.entries(snap.val() || {})) if (v && v.type) items[k] = norm(v);
-    stage.render(items);
+    const raw = snap.val() || {}, items = {};
+    for (const [k, v] of Object.entries(raw)) if (v && v.type) items[k] = norm(v);
+    stage.render(items, num(raw._fx?.at, 0));
   }, err => console.error('[LiveDrop] Error leyendo la sala:', err));
 }
 
@@ -388,6 +436,7 @@ async function bootMod() {
     isDragging: id => drag && drag.scene === scene && drag.id === id,
     selected: () => (target === scene ? sel : null),
     forceMute: () => scene === 'draft' || !monitor,          // el borrador nunca suena
+    animate: () => scene === 'items' && studio && target !== 'items',   // ver el desplazamiento en la vista En vivo
     onMediaError: id => target === scene && toast(`No se pudo cargar "${scenes[scene][id]?.name || id}". ¿La URL es directa y pública?`, 'error', 5000)
   });
   const S = { items: mkStage($('#mod-stage'), 'items'), draft: mkStage($('#draft-stage'), 'draft') };
@@ -407,8 +456,12 @@ async function bootMod() {
   $('#btn-undo').onclick = () => ready && undo();
   $('#btn-redo').onclick = () => ready && redo();
   $('#btn-studio').onclick = () => ready && setStudio(!studio);
-  $('#btn-transition').onclick = () => ready && transition();
   $('#btn-copy-live').onclick = () => ready && copyLiveToDraft();
+  let fx = { ...FX_DEFAULT };
+  const saveFx = () => ready && set(ref(db, rp('settings')), fx).catch(errToast);
+  $('#fx-fade').onchange = e => { fx.fade = e.target.checked; saveFx(); };
+  const showFx = () => { $('#fx-fade').checked = fx.fade; };
+  showFx();
   $$('#scene-tabs [data-scene]').forEach(b => b.onclick = () => setTarget(b.dataset.scene));
   updHist();
 
@@ -446,7 +499,7 @@ async function bootMod() {
     $('#monitor-label').textContent = studio ? 'Escuchar en vivo' : 'Escuchar preview';
     S.draft.render(studio ? scenes.draft : {});
     S.items.render(scenes.items);
-    renderLayers(); renderProps(); refreshDiff();
+    renderLayers(); renderProps();
   }
   function resetEditUI() {
     sel = null; drag = null; propsFor = null;
@@ -456,48 +509,35 @@ async function bootMod() {
   function setStudio(on) {
     studio = on;
     try { localStorage.setItem(`livedrop-studio-${ROOM}`, on ? '1' : '0'); } catch {}
-    if (on && !Object.keys(raw.draft).length && Object.keys(raw.items).length)
-      set(ref(db, rp('draft')), raw.items).catch(errToast);       // el borrador arranca como copia del vivo
+    const liveCopy = Object.fromEntries(Object.entries(raw.items || {}).filter(([k]) => !k.startsWith('_')));
+    if (on && !Object.keys(raw.draft).length && Object.keys(liveCopy).length)
+      set(ref(db, rp('draft')), liveCopy).catch(errToast);       // el borrador arranca como copia del vivo
     target = on ? 'draft' : 'items';
     resetEditUI(); applyLayout();
-    if (on) toast('Modo estudio: editas el BORRADOR y lo envías con "Transición" (Ctrl+Enter)');
+    if (on) toast('Modo estudio: arrastra un elemento del BORRADOR al lienzo EN VIVO para mandarlo');
   }
-  async function transition() {
-    const d = raw.draft || {}, l = raw.items || {}, t = now(), out = {};
-    for (const [id, it] of Object.entries(d)) {
-      const o = { ...it };
-      if (isMedia(o.type)) {
-        const li = l[id], vis = o.visible !== false;
-        if (li && li.visible !== false && vis && srcKey(li) === srcKey(o)) {
-          // ya estaba sonando en vivo: no se corta
-          o.playing = !!li.playing; o.offset = num(li.offset, 0); o.startAt = num(li.startAt, t);
-        } else if (vis) { o.playing = true; o.offset = 0; o.startAt = t; }      // entra al vivo: arranca desde 0
-        else { o.playing = false; o.offset = 0; }
-      }
-      out[id] = o;
+  // Manda UN elemento del borrador al vivo (al soltarlo en el lienzo EN VIVO o con el botón 📤).
+  function sendToLive(id, pos) {
+    const d = raw.draft[id]; if (!d) return;
+    const l = raw.items[id], t = now();
+    const o = { ...d, visible: true };
+    if (pos) { o.x = round2(pos.x); o.y = round2(pos.y); }
+    if (isMedia(o.type)) {
+      if (l && l.visible !== false && l.playing && srcKey(l) === srcKey(o)) {      // ya sonaba en vivo: no se corta
+        o.playing = true; o.offset = num(l.offset, 0); o.startAt = num(l.startAt, t);
+      } else { o.playing = true; o.offset = 0; o.startAt = t; }                    // entra al vivo: arranca desde 0
     }
+    o.z = l ? num(l.z, 0) : Math.max(0, ...Object.values(scenes.items).map(i => i.z)) + 1;
+    const u = { [id]: o };
+    if (l && l.visible !== false) u._fx = { at: t };          // si ya estaba en vivo, se desliza a su nuevo sitio
     record('items');
-    await set(ref(db, rp('items')), out).catch(errToast);
-    toast('⇨ Borrador enviado al vivo', 'ok');
+    update(ref(db, rp('items')), u).then(() => toast(`📤 "${o.name || o.type}" enviado al vivo`, 'ok')).catch(errToast);
   }
   function copyLiveToDraft() {
     record('draft');
-    set(ref(db, rp('draft')), raw.items || {}).then(() => toast('⇦ Vivo copiado al borrador')).catch(errToast);
+    const copyIt = Object.fromEntries(Object.entries(raw.items || {}).filter(([k]) => !k.startsWith('_')));
+    set(ref(db, rp('draft')), copyIt).then(() => toast('⇦ Vivo copiado al borrador')).catch(errToast);
   }
-  const stable = v => JSON.stringify(v, (k, val) => val && typeof val === 'object' && !Array.isArray(val)
-    ? Object.keys(val).sort().reduce((a, key) => (a[key] = val[key], a), {}) : val);
-  const stripPlayback = sc => {
-    const o = {};
-    for (const [k, v] of Object.entries(raw[sc] || {})) { const { playing, offset, startAt, createdAt, ...rest } = v || {}; o[k] = rest; }
-    return stable(o);
-  };
-  function refreshDiff() {
-    if (!studio) return;
-    const diff = stripPlayback('items') !== stripPlayback('draft');
-    $('#btn-transition').classList.toggle('pending', diff);
-    $('#diff-note').textContent = diff ? '● Hay cambios sin enviar' : '✓ El borrador es igual al vivo';
-  }
-
   /* ---------------- autenticación + validación de la clave ---------------- */
   if (KEY.length < 4) return fatal('La clave debe tener al menos 4 caracteres.');
   const auth = getAuth(app);
@@ -531,6 +571,7 @@ async function bootMod() {
     },
     loop(id) { const it = items[id]; patch(id, { loop: !it.loop, offset: mediaTime(it, cur().duration(id)), startAt: now() }); },
     mute(id) { patch(id, { muted: !items[id].muted }); },
+    tolive(id) { sendToLive(id); },
     front(id) { patch(id, { z: maxZ() + 1 }); },
     back(id) { patch(id, { z: minZ() - 1 }); },
     del(id) {
@@ -618,14 +659,48 @@ async function bootMod() {
     const id = wrap.dataset.id, it = items[id]; if (!it) return;
     if (sel !== id) select(id);
     e.preventDefault();
+    const ir = wrap.getBoundingClientRect();
     drag = {
       scene: sc, el, id, wrap, h: e.target.dataset.h || null, px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
-      s: { x: it.x, y: it.y, w: it.w, h: it.h }, g: null, keep: it.type === 'image' || it.type === 'video'
+      s: { x: it.x, y: it.y, w: it.w, h: it.h }, g: null, keep: it.type === 'image' || it.type === 'video',
+      canExport: studio && sc === 'draft' && !e.target.dataset.h,          // se puede soltar en EN VIVO
+      gx: e.clientX - ir.left, gy: e.clientY - ir.top, ghost: null, cx: e.clientX, cy: e.clientY
     };
     try { wrap.setPointerCapture(e.pointerId); } catch {}
   });
+  const inRect = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  function makeGhost(wrap, scale) {
+    const r = wrap.getBoundingClientRect();
+    const g = wrap.cloneNode(true);
+    g.className = 'item drag-ghost'; g.removeAttribute('data-id');
+    g.querySelectorAll('.handle, .item-label, audio').forEach(x => x.remove());
+    const v = wrap.querySelector('video'), gv = g.querySelector('video');
+    if (v && gv) {                     // foto del frame actual del video
+      const c = document.createElement('canvas'); c.width = v.videoWidth || 320; c.height = v.videoHeight || 180;
+      try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); } catch {}
+      c.className = 'media'; c.style.objectFit = v.style.objectFit || 'contain'; gv.replaceWith(c);
+    }
+    Object.assign(g.style, { left: '0px', top: '0px', width: r.width * scale + 'px', height: r.height * scale + 'px', transition: 'none', opacity: '' });
+    document.body.append(g);
+    return g;
+  }
   window.addEventListener('pointermove', e => {
     if (!drag) return;
+    drag.cx = e.clientX; drag.cy = e.clientY;
+    if (drag.canExport) {
+      const outside = !inRect(drag.rect, e.clientX, e.clientY);
+      const liveR = S.items.el.getBoundingClientRect(), scale = liveR.width / drag.rect.width;
+      if (outside) {
+        if (!drag.ghost) {
+          drag.ghost = makeGhost(drag.wrap, scale); clearGuides();
+          Object.assign(drag.wrap.style, { left: drag.s.x + '%', top: drag.s.y + '%' });   // el original vuelve a su sitio
+        }
+        drag.ghost.style.transform = `translate(${e.clientX - drag.gx * scale}px, ${e.clientY - drag.gy * scale}px)`;
+        $('#live-wrap').classList.toggle('drop-ok', inRect(liveR, e.clientX, e.clientY));
+        return;
+      }
+      if (drag.ghost) { drag.ghost.remove(); drag.ghost = null; $('#live-wrap').classList.remove('drop-ok'); }
+    }
     const dx = (e.clientX - drag.px) / drag.rect.width * 100;
     const dy = (e.clientY - drag.py) / drag.rect.height * 100;
     if (!drag.g && Math.abs(dx) + Math.abs(dy) < 0.2) return;
@@ -641,6 +716,16 @@ async function bootMod() {
   const endDrag = () => {
     if (!drag) return;
     const d = drag; drag = null; clearGuides();
+    if (d.ghost) {                                   // se soltó fuera del borrador
+      d.ghost.remove(); $('#live-wrap').classList.remove('drop-ok');
+      if (d.g) write(d.scene, d.id, d.s);            // el original del borrador vuelve a su sitio
+      const liveR = S.items.el.getBoundingClientRect(), scale = liveR.width / d.rect.width;
+      if (inRect(liveR, d.cx, d.cy)) {
+        const left = d.cx - d.gx * scale - liveR.left, top = d.cy - d.gy * scale - liveR.top;
+        sendToLive(d.id, { x: left / liveR.width * 100, y: top / liveR.height * 100 });
+      }
+      return;
+    }
     if (d.g) write(d.scene, d.id, d.g);
   };
   window.addEventListener('pointerup', endDrag);
@@ -650,7 +735,7 @@ async function bootMod() {
   let lastEsc = 0;
   document.addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-    if (mod && e.key === 'Enter' && studio) { e.preventDefault(); return transition(); }
+    if (mod && e.key === 'Enter' && studio && target === 'draft' && sel) { e.preventDefault(); return sendToLive(sel); }
     if (e.target.closest('input, textarea, select, [contenteditable]')) return;   // ahí Ctrl+Z deshace el texto
     if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); return undo(); }
     if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); return redo(); }
@@ -669,6 +754,7 @@ async function bootMod() {
     <div class="flex items-center gap-1.5">
       <span class="type-badge"></span>
       <span class="layer-name flex-1 truncate font-medium"></span>
+      <button class="ib tolive" data-act="tolive" title="Enviar al vivo (o arrástralo al lienzo EN VIVO)">📤</button>
       <button class="ib" data-act="visible" title="Mostrar / Ocultar (H)"></button>
       <button class="ib" data-act="front" title="Traer al frente">⏫</button>
       <button class="ib" data-act="back" title="Enviar atrás">⏬</button>
@@ -696,6 +782,7 @@ async function bootMod() {
     $('.layer-name', row).textContent = it.name || '(sin nombre)';
     const vis = $('[data-act=visible]', row);
     vis.textContent = it.visible ? '👁️' : '🚫'; vis.className = 'ib ' + (it.visible ? 'on' : 'bad');
+    $('[data-act=tolive]', row).hidden = !(studio && target === 'draft');
     const mc = $('.media-ctrl', row); mc.hidden = !isMedia(it.type);
     if (!isMedia(it.type)) return;
     const d = cur().duration(id);
@@ -963,6 +1050,7 @@ async function bootMod() {
   });
 
   /* ---------------- suscripción en tiempo real (al final: todo lo anterior ya está listo) ---------------- */
+  onValue(ref(db, rp('settings')), s => { fx = { ...FX_DEFAULT, ...(s.val() || {}) }; S.items.settings = fx; showFx(); });
   onValue(ref(db, '.info/connected'), s => {
     $('#conn-dot').className = 'h-2 w-2 rounded-full ' + (s.val() ? 'bg-emerald-400' : 'bg-red-500 animate-pulse');
   });
@@ -975,9 +1063,8 @@ async function bootMod() {
     for (const [k, v] of Object.entries(raw[sc])) if (v && v.type) n[k] = norm(v);
     scenes[sc] = n;
     if (sc === target) { items = n; if (sel && !items[sel]) sel = null; }
-    if (sc === 'items' || studio) S[sc].render(n);
+    if (sc === 'items' || studio) S[sc].render(n, num(raw[sc]._fx?.at, 0));
     if (sc === target) { renderLayers(); renderProps(); }
-    refreshDiff();
     if (!firstLoad.has(sc)) { firstLoad.add(sc); if (firstLoad.size === 2 && savedStudio) setStudio(true); }
   }, errToast);
 

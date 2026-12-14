@@ -85,7 +85,7 @@
         <!-- Lienzo(s) -->
         <div class="card">
           <div class="flex flex-wrap items-center gap-2 mb-3">
-            <button id="btn-studio" class="btn" title="Edita en un borrador al lado del vivo y envíalo con Transición">🎬 Modo estudio</button>
+            <button id="btn-studio" class="btn" title="Escena de prueba al lado del vivo: arrastra elementos de una a otra">🎬 Modo estudio</button>
             <h2 class="font-semibold">Lienzo 1920×1080</h2>
             <div class="ml-auto flex flex-wrap items-center gap-2 text-xs">
               <span class="text-zinc-500">Fondo:</span>
@@ -108,14 +108,16 @@
             </div>
           </div>
           <div id="studio-bar" class="studio-bar" hidden>
-            <button id="btn-copy-live" class="btn" title="Reemplaza el borrador por lo que está en vivo">⇦ Copiar vivo al borrador</button>
-            <button id="btn-transition" class="btn-transition" title="Ctrl+Enter">⇨ TRANSICIÓN AL VIVO</button>
-            <span id="diff-note" class="text-xs text-zinc-400"></span>
+            <span class="text-xs text-zinc-400">👉 Arrastra un elemento del <b class="text-green-300">BORRADOR</b> y suéltalo en <b class="text-red-300">EN VIVO</b> donde quieras que aparezca (o usa 📤 en Capas).</span>
+            <button id="btn-copy-live" class="btn btn-xs" title="Reemplaza el borrador por lo que está en vivo">⇦ Copiar vivo al borrador</button>
           </div>
+          <label class="chk mt-3 text-xs text-zinc-300">
+            <input type="checkbox" id="fx-fade" checked> ✨ Aparecer / ocultar con fundido en OBS (sin cortes bruscos)
+          </label>
           <p class="mt-2 text-[11px] text-zinc-500">
             Arrastra para mover · esquinas para redimensionar (imágenes/videos mantienen proporción; <kbd>Shift</kbd> = libre) ·
             <kbd>Alt</kbd> desactiva el imán · Flechas mueven (<kbd>Shift</kbd> ×10) · <kbd>H</kbd> mostrar/ocultar · <kbd>Supr</kbd> eliminar ·
-            <kbd>Ctrl+Z</kbd> deshacer · <kbd>Ctrl+Y</kbd> rehacer · <kbd>Ctrl+D</kbd> duplicar · <kbd>Ctrl+Enter</kbd> transición
+            <kbd>Ctrl+Z</kbd> deshacer · <kbd>Ctrl+Y</kbd> rehacer · <kbd>Ctrl+D</kbd> duplicar · <kbd>Ctrl+Enter</kbd> enviar seleccionado al vivo
           </p>
         </div>
 

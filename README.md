@@ -47,10 +47,13 @@ la página de Realtime Database.
 
 - **Lienzo:** arrastra para mover y usa las esquinas para redimensionar. Las imágenes y los videos mantienen su proporción
   (con `Shift` el tamaño es libre). El imán se pega a los bordes y al centro (`Alt` lo desactiva).
-- **Modo estudio (🎬):** igual que en OBS. A la izquierda está el **BORRADOR** (no sale en el stream) y a la derecha **EN VIVO**.
-  Preparas todo en el borrador y lo mandas con **⇨ Transición al vivo** (`Ctrl+Enter`). Los videos que ya estaban sonando en vivo no se cortan.
+- **Modo estudio (🎬):** a la izquierda está el **BORRADOR**, una escena de prueba que no sale en el stream, y a la derecha **EN VIVO**.
+  Pruebas tus memes en el borrador y, cuando quieras, **arrastras el elemento y lo sueltas en el lienzo EN VIVO** donde quieras que aparezca
+  (o pulsas 📤 en Capas, o `Ctrl+Enter` con el elemento seleccionado). Aparece en OBS con fundido. Si ya estaba en vivo, se desliza a la nueva posición.
+  Con las pestañas *Editar borrador / Editar en vivo* puedes tocar el vivo directamente.
+- **✨ Fundido:** con la casilla activada, todo lo que muestras u ocultas aparece y desaparece suavemente en OBS.
   Con las pestañas *Editar borrador / Editar en vivo* puedes tocar el vivo directamente si lo necesitas.
-- **Deshacer / Rehacer:** `Ctrl+Z` y `Ctrl+Y` (o los botones ↶ ↷), también después de borrar algo o hacer una transición.
+- **Deshacer / Rehacer:** `Ctrl+Z` y `Ctrl+Y` (o los botones ↶ ↷), también después de borrar algo o mandarlo al vivo.
 - **Atajos:** flechas para mover (`Shift` ×10) · `H` mostrar/ocultar · `Supr` eliminar · `Ctrl+D` duplicar · `Esc` dos veces oculta TODO (botón de pánico).
 - **Mostrar** un video o audio lo reproduce desde el inicio. **Ocultar al terminar** lo quita solo cuando acaba (útil para memes).
 - **🎧 Escuchar preview:** por defecto la vista previa está en silencio para que no escuches el audio dos veces.
