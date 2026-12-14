@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Comic+Neue:wght@700&family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -33,7 +33,7 @@
 
   <!-- ===================== LANDING ===================== -->
   <section id="landing" hidden class="min-h-screen flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
-    <form id="landing-form" class="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 space-y-4 shadow-2xl">
+    <form id="landing-form" action="javascript:void(0)" class="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 space-y-4 shadow-2xl">
       <div>
         <h1 class="text-2xl font-extrabold tracking-tight">Live<span class="text-fuchsia-400">Drop</span></h1>
         <p class="text-sm text-zinc-400">Memes, videos, audios y textos en vivo directo al OBS del streamer.</p>
@@ -113,7 +113,7 @@
 
         <div class="grid gap-4 lg:grid-cols-2">
           <!-- Añadir -->
-          <form id="add-form" class="card space-y-3">
+          <form id="add-form" action="javascript:void(0)" class="card space-y-3">
             <h2 class="font-semibold">➕ Añadir elemento</h2>
             <div class="grid grid-cols-4 gap-1" id="type-tabs">
               <button type="button" data-type="video" class="tab">🎬 Video</button>
@@ -181,6 +181,6 @@
   </div>
 
   <div id="toast-wrap"></div>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

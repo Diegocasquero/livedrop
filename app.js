@@ -384,6 +384,11 @@ async function bootMod() {
   if (!isConfigured(firebaseConfig)) return showSetup();
   initFirebase();
   $('#mod-root').hidden = false;
+  // Si GitHub/el navegador sirve un index.html viejo con este app.js nuevo, avisar en vez de fallar raro
+  if (!$('#workspace') || !$('#a-direct')) {
+    $('#mod-root').innerHTML = '<div class="p-10 text-center text-zinc-200">⚠️ Archivos desactualizados: sube <b>index.html, app.js y style.css</b> juntos a GitHub, espera 1–2 minutos y recarga con <b>Ctrl+F5</b>.</div>';
+    return;
+  }
   document.title = `LiveDrop · ${ROOM}`;
   $('#room-name').textContent = ROOM;
 
