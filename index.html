@@ -82,42 +82,32 @@
 
     <main class="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
       <section class="space-y-4 min-w-0">
-        <!-- Lienzo(s) -->
+        <!-- Lienzo estilo OBS: escena + zona gris alrededor -->
         <div class="card">
           <div class="flex flex-wrap items-center gap-2 mb-3">
-            <button id="btn-studio" class="btn" title="Escena de prueba al lado del vivo: arrastra elementos de una a otra">🎬 Modo estudio</button>
-            <h2 class="font-semibold">Lienzo 1920×1080</h2>
+            <h2 class="font-semibold">Escena 1920×1080</h2>
+            <span class="text-xs text-zinc-500">lo de afuera del rectángulo el streamer NO lo ve</span>
             <div class="ml-auto flex flex-wrap items-center gap-2 text-xs">
               <span class="text-zinc-500">Fondo:</span>
               <button class="btn btn-xs" data-bg="checker">Cuadros</button>
               <button class="btn btn-xs" data-bg="dark">Negro</button>
               <button class="btn btn-xs" data-bg="green">Verde</button>
               <label class="flex items-center gap-1 ml-2 cursor-pointer select-none">
-                <input type="checkbox" id="monitor-audio" class="accent-fuchsia-500"> 🎧 <span id="monitor-label">Escuchar preview</span>
+                <input type="checkbox" id="monitor-audio" class="accent-fuchsia-500"> 🎧 Escuchar
               </label>
             </div>
           </div>
-          <div id="stages" class="stages">
-            <div id="draft-wrap" class="scene-wrap" hidden>
-              <div class="scene-tag draft" hidden>✏️ BORRADOR <span>no sale en el stream</span></div>
-              <div id="draft-stage" class="stage stage-preview bg-checker"></div>
-            </div>
-            <div id="live-wrap" class="scene-wrap">
-              <div class="scene-tag live" hidden>🔴 EN VIVO <span>lo que ve OBS</span></div>
-              <div id="mod-stage" class="stage stage-preview bg-checker"></div>
-            </div>
-          </div>
-          <div id="studio-bar" class="studio-bar" hidden>
-            <span class="text-xs text-zinc-400">👉 Arrastra un elemento del <b class="text-green-300">BORRADOR</b> y suéltalo en <b class="text-red-300">EN VIVO</b> donde quieras que aparezca (o usa 📤 en Capas).</span>
-            <button id="btn-copy-live" class="btn btn-xs" title="Reemplaza el borrador por lo que está en vivo">⇦ Copiar vivo al borrador</button>
+          <div id="workspace" class="workspace">
+            <div class="wait-zone">ZONA DE ESPERA<br><span>el streamer no ve esto · arrastra a la escena →</span></div>
+            <div id="mod-stage" class="stage stage-preview bg-checker"></div>
           </div>
           <label class="chk mt-3 text-xs text-zinc-300">
             <input type="checkbox" id="fx-fade" checked> ✨ Aparecer / ocultar con fundido en OBS (sin cortes bruscos)
           </label>
           <p class="mt-2 text-[11px] text-zinc-500">
-            Arrastra para mover · esquinas para redimensionar (imágenes/videos mantienen proporción; <kbd>Shift</kbd> = libre) ·
+            Arrastra de la zona de espera a la escena para que salga en el stream · esquinas para redimensionar (imágenes/videos mantienen proporción; <kbd>Shift</kbd> = libre) ·
             <kbd>Alt</kbd> desactiva el imán · Flechas mueven (<kbd>Shift</kbd> ×10) · <kbd>H</kbd> mostrar/ocultar · <kbd>Supr</kbd> eliminar ·
-            <kbd>Ctrl+Z</kbd> deshacer · <kbd>Ctrl+Y</kbd> rehacer · <kbd>Ctrl+D</kbd> duplicar · <kbd>Ctrl+Enter</kbd> enviar seleccionado al vivo
+            <kbd>Ctrl+Z</kbd> deshacer · <kbd>Ctrl+Y</kbd> rehacer · <kbd>Ctrl+D</kbd> duplicar
           </p>
         </div>
 
@@ -161,13 +151,13 @@
 
             <input id="a-name" placeholder="Nombre (opcional)" maxlength="60" class="input">
             <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
-              <label class="chk"><input type="checkbox" id="a-visible" checked> Mostrar al añadir</label>
+              <label class="chk" title="Si no, aparece en la zona de espera y tú lo arrastras a la escena"><input type="checkbox" id="a-direct"> Poner directo en la escena</label>
               <label class="chk media-only"><input type="checkbox" id="a-loop"> Bucle</label>
               <label class="chk media-only"><input type="checkbox" id="a-muted"> Silenciado</label>
-              <label class="chk media-only"><input type="checkbox" id="a-autohide" checked> Ocultar al terminar</label>
+              <label class="chk media-only" title="Cuando termina se desvanece y vuelve a la zona de espera"><input type="checkbox" id="a-autohide" checked> Al terminar, volver a la espera</label>
             </div>
             <div id="a-progress" class="hidden h-1.5 rounded bg-zinc-800 overflow-hidden"><div class="h-full w-0 bg-fuchsia-500 transition-all"></div></div>
-            <button id="a-submit" class="w-full rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 py-2 font-semibold disabled:opacity-50">Añadir al stream</button>
+            <button id="a-submit" class="w-full rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 py-2 font-semibold disabled:opacity-50">Añadir</button>
           </form>
 
           <!-- Propiedades -->
@@ -180,10 +170,6 @@
 
       <!-- Capas -->
       <aside class="card self-start xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] flex flex-col">
-        <div id="scene-tabs" class="grid grid-cols-2 gap-1 mb-3" hidden>
-          <button type="button" class="tab" data-scene="draft">✏️ Editar borrador</button>
-          <button type="button" class="tab" data-scene="items">🔴 Editar en vivo</button>
-        </div>
         <div class="flex items-center mb-2">
           <h2 class="font-semibold">📚 Capas</h2>
           <span id="layer-count" class="ml-2 text-xs text-zinc-500"></span>

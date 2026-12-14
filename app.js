@@ -36,6 +36,10 @@ const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregi
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
+// ¿El elemento toca el rectángulo de la escena (0–100%)? Lo que está totalmente fuera NO se ve ni suena en OBS.
+const inCanvas = it => it.x < 100 && it.x + it.w > 0 && it.y < 100 && it.y + it.h > 0;
+// Zona de espera (izquierda de la escena) en unidades del lienzo: x de -32 a -2
+const WAIT_X0 = -31, WAIT_W = 28;
 const ICON = { video: '🎬', image: '🖼️', audio: '🔊', text: '🔤' };
 const FONTS = {
   anton: "'Anton', Impact, sans-serif",
@@ -233,12 +237,13 @@ class Stage {
     };
     w.style.zIndex = String(Math.round(it.z));
     if (this.interactive) {
-      // panel: sin fundidos (respuesta inmediata); la vista "En vivo" del modo estudio sí muestra el desplazamiento
+      // panel: sin fundidos (respuesta inmediata)
       w.style.transition = this.opts.animate?.() && T.geo ? geoTr.join(',') : '';
       n.fresh = false;
       setGeom();
       w.style.opacity = String(it.opacity);
       w.classList.toggle('is-hidden', !it.visible);
+      w.classList.toggle('off-canvas', it.visible && !inCanvas(it));
       w.classList.toggle('selected', this.opts.selected?.() === n.id);
       n.label.textContent = it.name || it.type;
       if (n.chip) n.chip.textContent = `🔊 ${it.name || 'Audio'}`;
@@ -302,7 +307,8 @@ class Stage {
     const dur = isFinite(m.duration) && m.duration > 0 ? m.duration : null;
     const target = mediaTime(it, dur);
     const canSeek = m.readyState >= 1;
-    if (!(it.visible && it.playing)) {                       // pausado u oculto
+    const onStage = this.interactive || inCanvas(it);        // en OBS, fuera de la escena no suena
+    if (!(it.visible && it.playing && onStage)) {             // pausado, oculto o fuera de escena
       if (!m.paused) m.pause();
       if (canSeek && Math.abs(m.currentTime - target) > 0.25) { n.lastSeek = -1e9; this.seek(n, target); }
       return;
@@ -373,7 +379,6 @@ function bootLanding() {
 /* =====================================================================
  *  PANEL DEL MODERADOR
  *  Escenas en Firebase:  rooms/{sala}/items  → EN VIVO (lo que lee OBS)
- *                        rooms/{sala}/draft  → BORRADOR (modo estudio, OBS no lo ve)
  * ===================================================================== */
 async function bootMod() {
   if (!isConfigured(firebaseConfig)) return showSetup();
@@ -382,11 +387,12 @@ async function bootMod() {
   document.title = `LiveDrop · ${ROOM}`;
   $('#room-name').textContent = ROOM;
 
-  const SCENES = ['items', 'draft'];
-  const SCENE_NAME = { items: 'En vivo', draft: 'Borrador' };
-  const raw = { items: {}, draft: {} };      // datos tal cual llegan de Firebase (para deshacer)
-  const scenes = { items: {}, draft: {} };   // datos normalizados (para pintar)
-  let studio = false, target = 'items', items = scenes.items;   // "items" = escena que se está editando
+  const SCENES = ['items'];
+  const SCENE_NAME = { items: 'Escena' };
+  const raw = { items: {} };      // datos tal cual llegan de Firebase (para deshacer)
+  const scenes = { items: {} };   // datos normalizados (para pintar)
+  const target = 'items';
+  let items = scenes.items;
   let sel = null, drag = null, monitor = false, ready = false;
   const autoHidden = new Set();
 
@@ -430,16 +436,15 @@ async function bootMod() {
   // patch(): cambia un elemento de la escena que se edita. histKey=false → sin historial.
   const patch = (id, data, histKey) => { if (histKey !== false) record(target, histKey); return write(target, id, data); };
 
-  /* ---------------- lienzos (en vivo + borrador) ---------------- */
+  /* ---------------- lienzo (escena + zona de espera alrededor) ---------------- */
   const mkStage = (el, scene) => new Stage(el, {
     interactive: true,
     isDragging: id => drag && drag.scene === scene && drag.id === id,
     selected: () => (target === scene ? sel : null),
-    forceMute: () => scene === 'draft' || !monitor,          // el borrador nunca suena
-    animate: () => scene === 'items' && studio && target !== 'items',   // ver el desplazamiento en la vista En vivo
+    forceMute: () => !monitor,
     onMediaError: id => target === scene && toast(`No se pudo cargar "${scenes[scene][id]?.name || id}". ¿La URL es directa y pública?`, 'error', 5000)
   });
-  const S = { items: mkStage($('#mod-stage'), 'items'), draft: mkStage($('#draft-stage'), 'draft') };
+  const S = { items: mkStage($('#mod-stage'), 'items') };
   const cur = () => S[target];
 
   /* ---- enlaces y botones de cabecera ---- */
@@ -455,14 +460,11 @@ async function bootMod() {
   $('#btn-clear').onclick = () => ready && ops.clearAll();
   $('#btn-undo').onclick = () => ready && undo();
   $('#btn-redo').onclick = () => ready && redo();
-  $('#btn-studio').onclick = () => ready && setStudio(!studio);
-  $('#btn-copy-live').onclick = () => ready && copyLiveToDraft();
   let fx = { ...FX_DEFAULT };
   const saveFx = () => ready && set(ref(db, rp('settings')), fx).catch(errToast);
   $('#fx-fade').onchange = e => { fx.fade = e.target.checked; saveFx(); };
   const showFx = () => { $('#fx-fade').checked = fx.fade; };
   showFx();
-  $$('#scene-tabs [data-scene]').forEach(b => b.onclick = () => setTarget(b.dataset.scene));
   updHist();
 
   const setBg = bg => {
@@ -475,69 +477,24 @@ async function bootMod() {
   setBg(savedBg);
   $('#monitor-audio').onchange = e => { monitor = e.target.checked; S.items.syncAll(); };
 
-  /* ---------------- modo estudio ---------------- */
   const layersEl = $('#layers');
   const rows = new Map();
   const propsBox = $('#props');
   let propsFor = null;
-
   function applyLayout() {
-    items = scenes[target];
-    $('#draft-wrap').hidden = !studio;
-    $('#studio-bar').hidden = !studio;
-    $('#scene-tabs').hidden = !studio;
-    $('#stages').classList.toggle('studio', studio);
-    $$('.scene-tag').forEach(t => t.hidden = !studio);
-    for (const sc of SCENES) {
-      S[sc].el.classList.toggle('readonly', studio && target !== sc);
-      S[sc].el.parentElement.classList.toggle('is-target', studio && target === sc);
-    }
-    $('#btn-studio').classList.toggle('active', studio);
-    $('#btn-studio').textContent = studio ? '🎬 Modo estudio: ON' : '🎬 Modo estudio';
-    $$('#scene-tabs [data-scene]').forEach(b => b.classList.toggle('active', b.dataset.scene === target));
-    $('#a-submit').textContent = target === 'draft' ? 'Añadir al borrador' : 'Añadir al stream (en vivo)';
-    $('#monitor-label').textContent = studio ? 'Escuchar en vivo' : 'Escuchar preview';
-    S.draft.render(studio ? scenes.draft : {});
+    items = scenes.items;
     S.items.render(scenes.items);
     renderLayers(); renderProps();
   }
-  function resetEditUI() {
-    sel = null; drag = null; propsFor = null;
-    rows.forEach(r => r.remove()); rows.clear();
+  // Sitio libre en la zona de espera para un elemento (en cascada)
+  function waitSpot(w, h) {
+    const ww = Math.min(w, WAIT_W), hh = h * ww / w;
+    const bottoms = Object.values(items).filter(i => !inCanvas(i) && i.x < 0).map(i => i.y + i.h);
+    let y = bottoms.length ? Math.max(...bottoms) + 3 : 0;          // debajo del último en espera
+    if (y + hh > 100) y = 0;                                         // si no cabe, vuelve arriba
+    return { x: WAIT_X0 + (WAIT_W - ww) / 2, y, w: ww, h: hh };
   }
-  function setTarget(t) { if (t === target) return; target = t; resetEditUI(); applyLayout(); }
-  function setStudio(on) {
-    studio = on;
-    try { localStorage.setItem(`livedrop-studio-${ROOM}`, on ? '1' : '0'); } catch {}
-    const liveCopy = Object.fromEntries(Object.entries(raw.items || {}).filter(([k]) => !k.startsWith('_')));
-    if (on && !Object.keys(raw.draft).length && Object.keys(liveCopy).length)
-      set(ref(db, rp('draft')), liveCopy).catch(errToast);       // el borrador arranca como copia del vivo
-    target = on ? 'draft' : 'items';
-    resetEditUI(); applyLayout();
-    if (on) toast('Modo estudio: arrastra un elemento del BORRADOR al lienzo EN VIVO para mandarlo');
-  }
-  // Manda UN elemento del borrador al vivo (al soltarlo en el lienzo EN VIVO o con el botón 📤).
-  function sendToLive(id, pos) {
-    const d = raw.draft[id]; if (!d) return;
-    const l = raw.items[id], t = now();
-    const o = { ...d, visible: true };
-    if (pos) { o.x = round2(pos.x); o.y = round2(pos.y); }
-    if (isMedia(o.type)) {
-      if (l && l.visible !== false && l.playing && srcKey(l) === srcKey(o)) {      // ya sonaba en vivo: no se corta
-        o.playing = true; o.offset = num(l.offset, 0); o.startAt = num(l.startAt, t);
-      } else { o.playing = true; o.offset = 0; o.startAt = t; }                    // entra al vivo: arranca desde 0
-    }
-    o.z = l ? num(l.z, 0) : Math.max(0, ...Object.values(scenes.items).map(i => i.z)) + 1;
-    const u = { [id]: o };
-    if (l && l.visible !== false) u._fx = { at: t };          // si ya estaba en vivo, se desliza a su nuevo sitio
-    record('items');
-    update(ref(db, rp('items')), u).then(() => toast(`📤 "${o.name || o.type}" enviado al vivo`, 'ok')).catch(errToast);
-  }
-  function copyLiveToDraft() {
-    record('draft');
-    const copyIt = Object.fromEntries(Object.entries(raw.items || {}).filter(([k]) => !k.startsWith('_')));
-    set(ref(db, rp('draft')), copyIt).then(() => toast('⇦ Vivo copiado al borrador')).catch(errToast);
-  }
+
   /* ---------------- autenticación + validación de la clave ---------------- */
   if (KEY.length < 4) return fatal('La clave debe tener al menos 4 caracteres.');
   const auth = getAuth(app);
@@ -571,7 +528,10 @@ async function bootMod() {
     },
     loop(id) { const it = items[id]; patch(id, { loop: !it.loop, offset: mediaTime(it, cur().duration(id)), startAt: now() }); },
     mute(id) { patch(id, { muted: !items[id].muted }); },
-    tolive(id) { sendToLive(id); },
+    out(id) {                                   // sacar de escena → zona de espera
+      const it = items[id]; if (!it) return;
+      patch(id, { ...waitSpot(it.w, it.h), playing: false, offset: 0 });
+    },
     front(id) { patch(id, { z: maxZ() + 1 }); },
     back(id) { patch(id, { z: minZ() - 1 }); },
     del(id) {
@@ -625,7 +585,7 @@ async function bootMod() {
   /* ---------------- selección ---------------- */
   function select(id) {
     sel = id && items[id] ? id : null;
-    for (const sc of SCENES) for (const n of S[sc].nodes.values()) n.wrap.classList.toggle('selected', sc === target && n.id === sel);
+    for (const n of S.items.nodes.values()) n.wrap.classList.toggle('selected', n.id === sel);
     renderLayers(); renderProps();
   }
 
@@ -653,54 +613,21 @@ async function bootMod() {
     return { x: h.includes('w') ? s.x + s.w - w : s.x, y: h.includes('n') ? s.y + s.h - hh : s.y, w, h: hh };
   }
   for (const sc of SCENES) S[sc].el.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || (studio && sc !== target)) return;
+    if (e.button !== 0) return;
     const el = S[sc].el, wrap = e.target.closest('.item');
     if (!wrap) return select(null);
     const id = wrap.dataset.id, it = items[id]; if (!it) return;
     if (sel !== id) select(id);
     e.preventDefault();
-    const ir = wrap.getBoundingClientRect();
     drag = {
       scene: sc, el, id, wrap, h: e.target.dataset.h || null, px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
       s: { x: it.x, y: it.y, w: it.w, h: it.h }, g: null, keep: it.type === 'image' || it.type === 'video',
-      canExport: studio && sc === 'draft' && !e.target.dataset.h,          // se puede soltar en EN VIVO
-      gx: e.clientX - ir.left, gy: e.clientY - ir.top, ghost: null, cx: e.clientX, cy: e.clientY
+      wasIn: inCanvas(it)
     };
     try { wrap.setPointerCapture(e.pointerId); } catch {}
   });
-  const inRect = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-  function makeGhost(wrap, scale) {
-    const r = wrap.getBoundingClientRect();
-    const g = wrap.cloneNode(true);
-    g.className = 'item drag-ghost'; g.removeAttribute('data-id');
-    g.querySelectorAll('.handle, .item-label, audio').forEach(x => x.remove());
-    const v = wrap.querySelector('video'), gv = g.querySelector('video');
-    if (v && gv) {                     // foto del frame actual del video
-      const c = document.createElement('canvas'); c.width = v.videoWidth || 320; c.height = v.videoHeight || 180;
-      try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); } catch {}
-      c.className = 'media'; c.style.objectFit = v.style.objectFit || 'contain'; gv.replaceWith(c);
-    }
-    Object.assign(g.style, { left: '0px', top: '0px', width: r.width * scale + 'px', height: r.height * scale + 'px', transition: 'none', opacity: '' });
-    document.body.append(g);
-    return g;
-  }
   window.addEventListener('pointermove', e => {
     if (!drag) return;
-    drag.cx = e.clientX; drag.cy = e.clientY;
-    if (drag.canExport) {
-      const outside = !inRect(drag.rect, e.clientX, e.clientY);
-      const liveR = S.items.el.getBoundingClientRect(), scale = liveR.width / drag.rect.width;
-      if (outside) {
-        if (!drag.ghost) {
-          drag.ghost = makeGhost(drag.wrap, scale); clearGuides();
-          Object.assign(drag.wrap.style, { left: drag.s.x + '%', top: drag.s.y + '%' });   // el original vuelve a su sitio
-        }
-        drag.ghost.style.transform = `translate(${e.clientX - drag.gx * scale}px, ${e.clientY - drag.gy * scale}px)`;
-        $('#live-wrap').classList.toggle('drop-ok', inRect(liveR, e.clientX, e.clientY));
-        return;
-      }
-      if (drag.ghost) { drag.ghost.remove(); drag.ghost = null; $('#live-wrap').classList.remove('drop-ok'); }
-    }
     const dx = (e.clientX - drag.px) / drag.rect.width * 100;
     const dy = (e.clientY - drag.py) / drag.rect.height * 100;
     if (!drag.g && Math.abs(dx) + Math.abs(dy) < 0.2) return;
@@ -708,26 +635,26 @@ async function bootMod() {
     let g;
     if (!drag.h) { g = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy }; if (e.altKey) clearGuides(); else snapMove(g, drag.rect, drag.el); }
     else g = resizeGeom(drag.s, drag.h, dx, dy, drag.keep !== e.shiftKey);
+    // límites: que siempre quede algo dentro del área gris
+    g.x = clamp(g.x, -32 - g.w + 4, 108 - 4); g.y = clamp(g.y, -8 - g.h + 4, 108 - 4);
     for (const k in g) g[k] = round2(g[k]);
     drag.g = g;
+    const nowIn = inCanvas(g);
+    if (nowIn !== drag.wasIn) {                  // cruzó el borde de la escena
+      drag.wasIn = nowIn;
+      const it = items[drag.id];
+      if (it && isMedia(it.type)) write(drag.scene, drag.id, nowIn ? { playing: true, offset: 0, startAt: now() } : { playing: false, offset: 0 });
+      drag.el.classList.toggle('drop-hint', nowIn);
+    }
     Object.assign(drag.wrap.style, { left: g.x + '%', top: g.y + '%', width: g.w + '%', height: g.h + '%' });
     sendGeom(drag.scene, drag.id, g);
   });
   const endDrag = () => {
     if (!drag) return;
-    const d = drag; drag = null; clearGuides();
-    if (d.ghost) {                                   // se soltó fuera del borrador
-      d.ghost.remove(); $('#live-wrap').classList.remove('drop-ok');
-      if (d.g) write(d.scene, d.id, d.s);            // el original del borrador vuelve a su sitio
-      const liveR = S.items.el.getBoundingClientRect(), scale = liveR.width / d.rect.width;
-      if (inRect(liveR, d.cx, d.cy)) {
-        const left = d.cx - d.gx * scale - liveR.left, top = d.cy - d.gy * scale - liveR.top;
-        sendToLive(d.id, { x: left / liveR.width * 100, y: top / liveR.height * 100 });
-      }
-      return;
-    }
+    const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
     if (d.g) write(d.scene, d.id, d.g);
   };
+  $('#workspace').addEventListener('pointerdown', e => { if (e.target.id === 'workspace' || e.target.classList.contains('wait-zone')) select(null); });
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
 
@@ -735,7 +662,6 @@ async function bootMod() {
   let lastEsc = 0;
   document.addEventListener('keydown', e => {
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-    if (mod && e.key === 'Enter' && studio && target === 'draft' && sel) { e.preventDefault(); return sendToLive(sel); }
     if (e.target.closest('input, textarea, select, [contenteditable]')) return;   // ahí Ctrl+Z deshace el texto
     if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); return undo(); }
     if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); return redo(); }
@@ -754,7 +680,7 @@ async function bootMod() {
     <div class="flex items-center gap-1.5">
       <span class="type-badge"></span>
       <span class="layer-name flex-1 truncate font-medium"></span>
-      <button class="ib tolive" data-act="tolive" title="Enviar al vivo (o arrástralo al lienzo EN VIVO)">📤</button>
+      <button class="ib" data-act="out" title="Sacar de la escena a la zona de espera">↩️</button>
       <button class="ib" data-act="visible" title="Mostrar / Ocultar (H)"></button>
       <button class="ib" data-act="front" title="Traer al frente">⏫</button>
       <button class="ib" data-act="back" title="Enviar atrás">⏬</button>
@@ -782,7 +708,9 @@ async function bootMod() {
     $('.layer-name', row).textContent = it.name || '(sin nombre)';
     const vis = $('[data-act=visible]', row);
     vis.textContent = it.visible ? '👁️' : '🚫'; vis.className = 'ib ' + (it.visible ? 'on' : 'bad');
-    $('[data-act=tolive]', row).hidden = !(studio && target === 'draft');
+    $('[data-act=out]', row).hidden = !inCanvas(it);
+    $('.layer-name', row).title = inCanvas(it) ? 'En escena (el streamer lo ve)' : 'En zona de espera (el streamer NO lo ve)';
+    row.classList.toggle('waiting', !inCanvas(it));
     const mc = $('.media-ctrl', row); mc.hidden = !isMedia(it.type);
     if (!isMedia(it.type)) return;
     const d = cur().duration(id);
@@ -805,7 +733,8 @@ async function bootMod() {
     const current = [...layersEl.children].map(r => r.dataset.id);
     if (current.join() !== sorted.map(s => s[0]).join()) sorted.forEach(([id]) => layersEl.append(rows.get(id)));
     $('#layers-empty').hidden = sorted.length > 0;
-    $('#layer-count').textContent = (studio ? `${SCENE_NAME[target]} · ` : '') + (sorted.length ? `${sorted.length} elemento(s)` : '');
+    const onS = sorted.filter(([, i]) => inCanvas(i)).length;
+    $('#layer-count').textContent = sorted.length ? `${onS} en escena · ${sorted.length - onS} en espera` : '';
   }
   layersEl.addEventListener('click', e => {
     const row = e.target.closest('.layer'); if (!row) return;
@@ -833,8 +762,12 @@ async function bootMod() {
     }
     for (const [id, it] of Object.entries(scenes.items)) {
       if (!isMedia(it.type)) continue;
-      if (it.autoHide && it.visible && it.playing && isEnded(it, S.items.duration(id))) {
-        if (!autoHidden.has(id)) { autoHidden.add(id); write('items', id, { visible: false, playing: false, offset: 0 }); }
+      if (it.autoHide && it.visible && it.playing && inCanvas(it) && isEnded(it, S.items.duration(id))) {
+        if (!autoHidden.has(id)) {
+          autoHidden.add(id);
+          write('items', id, { visible: false, playing: false, offset: 0 });               // se desvanece en OBS…
+          setTimeout(() => items[id] && write('items', id, { ...waitSpot(it.w, it.h), visible: true }), (fx.fade ? fx.fadeMs : 0) + 250);   // …y vuelve a la espera
+        }
       } else autoHidden.delete(id);
     }
   }, 400);
@@ -1000,7 +933,8 @@ async function bootMod() {
     if (busy || !ready) return;
     const scene = target;                         // se añade a la escena que se edita
     const file = fileIn.files[0], url = urlIn.value.trim();
-    const visible = $('#a-visible').checked;
+    const direct = $('#a-direct').checked;      // directo a la escena o a la zona de espera
+    const visible = true;
     const id = newId();
     let type = addType;
     let item = { type, name: $('#a-name').value.trim(), visible, opacity: 1, z: maxZ() + 1, createdAt: now() };
@@ -1010,7 +944,7 @@ async function bootMod() {
       Object.assign(item, {
         name: item.name || text.slice(0, 30), text, color: $('#a-color').value, fontSize: +$('#a-size').value || 80,
         font: $('#a-font').value, align: 'center', bold: false, stroke: true, strokeColor: '#000000', strokeWidth: 8,
-        shadow: true, bgOn: false, bg: '#000000', bgAlpha: 0.6, x: 20, y: 40, w: 60, h: 20
+        shadow: true, bgOn: false, bg: '#000000', bgAlpha: 0.6, ...(direct ? { x: 20, y: 40, w: 60, h: 20 } : waitSpot(60, 20))
       });
     } else {
       if (!file && !url) return toast('Pega una URL o elige un archivo', 'error');
@@ -1023,13 +957,14 @@ async function bootMod() {
         const ratio = await probeRatio(type, localUrl);
         let w = type === 'video' ? 45 : type === 'audio' ? 16 : 30, h = type === 'audio' ? 7 : 30;
         if (ratio) { h = w * (16 / 9) / ratio; if (h > 80) { h = 80; w = h * ratio * 9 / 16; } }
+        const pos = direct ? { x: type === 'audio' ? 2 : 50 - w / 2, y: type === 'audio' ? 2 : 50 - h / 2, w, h } : waitSpot(w, h);
         Object.assign(item, {
           name: item.name || (file ? file.name : decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || type)).slice(0, 60),
-          x: type === 'audio' ? 2 : round2(50 - w / 2), y: type === 'audio' ? 2 : round2(50 - h / 2), w: round2(w), h: round2(h), fit: 'contain'
+          x: round2(pos.x), y: round2(pos.y), w: round2(pos.w), h: round2(pos.h), fit: 'contain'
         });
         if (isMedia(type)) Object.assign(item, {
           muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked,
-          volume: 1, playing: visible, offset: 0
+          volume: 1, playing: direct, offset: 0
         });
         Object.assign(item, file ? await upload(file, id) : { src: url });
       } catch (err) {
@@ -1041,7 +976,7 @@ async function bootMod() {
     try {
       record(scene);
       await set(ref(db, rp(`${scene}/${id}`)), item);
-      toast(`"${item.name}" añadido a ${SCENE_NAME[scene].toLowerCase()} ✔`, 'ok');
+      toast(direct ? `"${item.name}" añadido a la escena ✔` : `"${item.name}" en la zona de espera · arrástralo a la escena`, 'ok');
       urlIn.value = ''; fileIn.value = ''; $('#a-name').value = ''; $('#a-text').value = '';
       $('#a-file-label').textContent = '📁 Subir archivo local';
       if (scene === target) select(id);
@@ -1054,8 +989,6 @@ async function bootMod() {
   onValue(ref(db, '.info/connected'), s => {
     $('#conn-dot').className = 'h-2 w-2 rounded-full ' + (s.val() ? 'bg-emerald-400' : 'bg-red-500 animate-pulse');
   });
-  let savedStudio = false; try { savedStudio = localStorage.getItem(`livedrop-studio-${ROOM}`) === '1'; } catch {}
-  const firstLoad = new Set();
   applyLayout();
   for (const sc of SCENES) onValue(ref(db, rp(sc)), snapV => {
     raw[sc] = snapV.val() || {};
@@ -1063,9 +996,8 @@ async function bootMod() {
     for (const [k, v] of Object.entries(raw[sc])) if (v && v.type) n[k] = norm(v);
     scenes[sc] = n;
     if (sc === target) { items = n; if (sel && !items[sel]) sel = null; }
-    if (sc === 'items' || studio) S[sc].render(n, num(raw[sc]._fx?.at, 0));
+    S[sc].render(n, num(raw[sc]._fx?.at, 0));
     if (sc === target) { renderLayers(); renderProps(); }
-    if (!firstLoad.has(sc)) { firstLoad.add(sc); if (firstLoad.size === 2 && savedStudio) setStudio(true); }
   }, errToast);
 
   setTimeout(gcMedia, 3000);

@@ -47,16 +47,16 @@ la página de Realtime Database.
 
 - **Lienzo:** arrastra para mover y usa las esquinas para redimensionar. Las imágenes y los videos mantienen su proporción
   (con `Shift` el tamaño es libre). El imán se pega a los bordes y al centro (`Alt` lo desactiva).
-- **Modo estudio (🎬):** a la izquierda está el **BORRADOR**, una escena de prueba que no sale en el stream, y a la derecha **EN VIVO**.
-  Pruebas tus memes en el borrador y, cuando quieras, **arrastras el elemento y lo sueltas en el lienzo EN VIVO** donde quieras que aparezca
-  (o pulsas 📤 en Capas, o `Ctrl+Enter` con el elemento seleccionado). Aparece en OBS con fundido. Si ya estaba en vivo, se desliza a la nueva posición.
-  Con las pestañas *Editar borrador / Editar en vivo* puedes tocar el vivo directamente.
+- **Escena + zona de espera (como OBS):** el rectángulo rojo es la escena del streamer, y la zona gris de alrededor (sobre todo la de la izquierda) es tu **zona de espera**.
+  Todo lo que añades aparece primero en la zona de espera: **el streamer no lo ve ni lo escucha**. Ahí puedes probarlo (▶ con 🎧 Escuchar).
+  Cuando quieras, **arrástralo dentro del rectángulo** y saldrá en el stream (los videos y audios arrancan desde el inicio al entrar).
+  Ya adentro lo mueves, cambias de tamaño, silencias, etc. Para sacarlo, arrástralo fuera o usa ↩️ en Capas.
+  Si marcas *Poner directo en la escena*, lo nuevo aparece ya dentro.
 - **✨ Fundido:** con la casilla activada, todo lo que muestras u ocultas aparece y desaparece suavemente en OBS.
-  Con las pestañas *Editar borrador / Editar en vivo* puedes tocar el vivo directamente si lo necesitas.
-- **Deshacer / Rehacer:** `Ctrl+Z` y `Ctrl+Y` (o los botones ↶ ↷), también después de borrar algo o mandarlo al vivo.
+- **Deshacer / Rehacer:** `Ctrl+Z` y `Ctrl+Y` (o los botones ↶ ↷), también después de borrar algo o meterlo a la escena.
 - **Atajos:** flechas para mover (`Shift` ×10) · `H` mostrar/ocultar · `Supr` eliminar · `Ctrl+D` duplicar · `Esc` dos veces oculta TODO (botón de pánico).
-- **Mostrar** un video o audio lo reproduce desde el inicio. **Ocultar al terminar** lo quita solo cuando acaba (útil para memes).
-- **🎧 Escuchar preview:** por defecto la vista previa está en silencio para que no escuches el audio dos veces.
+- **Al terminar, volver a la espera:** cuando un meme termina, se desvanece y regresa solo a la zona de espera.
+- **🎧 Escuchar:** por defecto tu panel está en silencio para que no escuches el audio dos veces.
 
 ## Notas
 
