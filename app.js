@@ -324,6 +324,8 @@ function bootLanding() {
 
 /* =====================================================================
  *  PANEL DEL MODERADOR
+ *  Escenas en Firebase:  rooms/{sala}/items  → EN VIVO (lo que lee OBS)
+ *                        rooms/{sala}/draft  → BORRADOR (modo estudio, OBS no lo ve)
  * ===================================================================== */
 async function bootMod() {
   if (!isConfigured(firebaseConfig)) return showSetup();
@@ -332,7 +334,12 @@ async function bootMod() {
   document.title = `LiveDrop · ${ROOM}`;
   $('#room-name').textContent = ROOM;
 
-  let items = {}, sel = null, drag = null, monitor = false, ready = false;
+  const SCENES = ['items', 'draft'];
+  const SCENE_NAME = { items: 'En vivo', draft: 'Borrador' };
+  const raw = { items: {}, draft: {} };      // datos tal cual llegan de Firebase (para deshacer)
+  const scenes = { items: {}, draft: {} };   // datos normalizados (para pintar)
+  let studio = false, target = 'items', items = scenes.items;   // "items" = escena que se está editando
+  let sel = null, drag = null, monitor = false, ready = false;
   const autoHidden = new Set();
 
   const fatal = msg => {
@@ -344,16 +351,47 @@ async function bootMod() {
     const denied = /permission/i.test(err?.code || '') || /permission/i.test(err?.message || '');
     toast(denied ? 'Sin permiso: revisa la clave de sala o las reglas de Firebase.' : 'Error: ' + (err?.message || err), 'error');
   };
-  const patch = (id, data) => ready ? update(ref(db, rp(`items/${id}`)), data).catch(errToast) : Promise.resolve();
+  const write = (scene, id, data) => ready ? update(ref(db, rp(`${scene}/${id}`)), data).catch(errToast) : Promise.resolve();
 
-  const stage = new Stage($('#mod-stage'), {
+  /* ---------------- historial: Ctrl+Z / Ctrl+Y ---------------- */
+  const hist = { undo: [], redo: [] };
+  let lastRec = { key: null, t: 0 };
+  const snap = scene => JSON.parse(JSON.stringify(raw[scene] || {}));
+  function updHist() { $('#btn-undo').disabled = !hist.undo.length; $('#btn-redo').disabled = !hist.redo.length; }
+  // Guarda el estado ANTES de un cambio. Cambios seguidos con la misma "key" (arrastrar, escribir, volumen) cuentan como uno.
+  function record(scene, key = null) {
+    const t = Date.now();
+    if (key && lastRec.key === key && t - lastRec.t < 1200) { lastRec.t = t; return; }
+    lastRec = { key, t };
+    hist.undo.push({ scene, data: snap(scene) });
+    if (hist.undo.length > 150) hist.undo.shift();
+    hist.redo.length = 0; updHist();
+  }
+  async function undo() {
+    const e = hist.undo.pop(); if (!e) return toast('Nada que deshacer');
+    hist.redo.push({ scene: e.scene, data: snap(e.scene) }); lastRec = { key: null, t: 0 }; updHist();
+    await set(ref(db, rp(e.scene)), e.data).catch(errToast);
+    toast(`↶ Deshecho · ${SCENE_NAME[e.scene]}`);
+  }
+  async function redo() {
+    const e = hist.redo.pop(); if (!e) return toast('Nada que rehacer');
+    hist.undo.push({ scene: e.scene, data: snap(e.scene) }); lastRec = { key: null, t: 0 }; updHist();
+    await set(ref(db, rp(e.scene)), e.data).catch(errToast);
+    toast(`↷ Rehecho · ${SCENE_NAME[e.scene]}`);
+  }
+  // patch(): cambia un elemento de la escena que se edita. histKey=false → sin historial.
+  const patch = (id, data, histKey) => { if (histKey !== false) record(target, histKey); return write(target, id, data); };
+
+  /* ---------------- lienzos (en vivo + borrador) ---------------- */
+  const mkStage = (el, scene) => new Stage(el, {
     interactive: true,
-    isDragging: id => drag && drag.id === id,
-    selected: () => sel,
-    forceMute: () => !monitor,
-    onMediaError: id => toast(`No se pudo cargar "${items[id]?.name || id}". ¿La URL es directa y pública?`, 'error', 5000),
-    onTick: () => tick()
+    isDragging: id => drag && drag.scene === scene && drag.id === id,
+    selected: () => (target === scene ? sel : null),
+    forceMute: () => scene === 'draft' || !monitor,          // el borrador nunca suena
+    onMediaError: id => target === scene && toast(`No se pudo cargar "${scenes[scene][id]?.name || id}". ¿La URL es directa y pública?`, 'error', 5000)
   });
+  const S = { items: mkStage($('#mod-stage'), 'items'), draft: mkStage($('#draft-stage'), 'draft') };
+  const cur = () => S[target];
 
   /* ---- enlaces y botones de cabecera ---- */
   const obsUrl = buildUrl({ view: 'obs', room: ROOM });
@@ -366,19 +404,101 @@ async function bootMod() {
   $('#btn-copy-mod').onclick = () => copy(modUrl, 'URL de moderador');
   $('#btn-hide-all').onclick = () => ready && ops.hideAll();
   $('#btn-clear').onclick = () => ready && ops.clearAll();
+  $('#btn-undo').onclick = () => ready && undo();
+  $('#btn-redo').onclick = () => ready && redo();
+  $('#btn-studio').onclick = () => ready && setStudio(!studio);
+  $('#btn-transition').onclick = () => ready && transition();
+  $('#btn-copy-live').onclick = () => ready && copyLiveToDraft();
+  $$('#scene-tabs [data-scene]').forEach(b => b.onclick = () => setTarget(b.dataset.scene));
+  updHist();
 
-  const stEl = $('#mod-stage');
   const setBg = bg => {
-    stEl.classList.remove('bg-checker', 'bg-dark', 'bg-green'); stEl.classList.add(`bg-${bg}`);
+    $$('.stage-preview').forEach(el => { el.classList.remove('bg-checker', 'bg-dark', 'bg-green'); el.classList.add(`bg-${bg}`); });
     $$('[data-bg]').forEach(b => b.classList.toggle('active', b.dataset.bg === bg));
     try { localStorage.setItem('livedrop-bg', bg); } catch {}
   };
   $$('[data-bg]').forEach(b => b.onclick = () => setBg(b.dataset.bg));
   let savedBg = 'checker'; try { savedBg = localStorage.getItem('livedrop-bg') || 'checker'; } catch {}
   setBg(savedBg);
-  $('#monitor-audio').onchange = e => { monitor = e.target.checked; stage.syncAll(); };
+  $('#monitor-audio').onchange = e => { monitor = e.target.checked; S.items.syncAll(); };
 
-  /* ---- autenticación anónima + validación de la clave de sala ---- */
+  /* ---------------- modo estudio ---------------- */
+  const layersEl = $('#layers');
+  const rows = new Map();
+  const propsBox = $('#props');
+  let propsFor = null;
+
+  function applyLayout() {
+    items = scenes[target];
+    $('#draft-wrap').hidden = !studio;
+    $('#studio-bar').hidden = !studio;
+    $('#scene-tabs').hidden = !studio;
+    $('#stages').classList.toggle('studio', studio);
+    $$('.scene-tag').forEach(t => t.hidden = !studio);
+    for (const sc of SCENES) {
+      S[sc].el.classList.toggle('readonly', studio && target !== sc);
+      S[sc].el.parentElement.classList.toggle('is-target', studio && target === sc);
+    }
+    $('#btn-studio').classList.toggle('active', studio);
+    $('#btn-studio').textContent = studio ? '🎬 Modo estudio: ON' : '🎬 Modo estudio';
+    $$('#scene-tabs [data-scene]').forEach(b => b.classList.toggle('active', b.dataset.scene === target));
+    $('#a-submit').textContent = target === 'draft' ? 'Añadir al borrador' : 'Añadir al stream (en vivo)';
+    $('#monitor-label').textContent = studio ? 'Escuchar en vivo' : 'Escuchar preview';
+    S.draft.render(studio ? scenes.draft : {});
+    S.items.render(scenes.items);
+    renderLayers(); renderProps(); refreshDiff();
+  }
+  function resetEditUI() {
+    sel = null; drag = null; propsFor = null;
+    rows.forEach(r => r.remove()); rows.clear();
+  }
+  function setTarget(t) { if (t === target) return; target = t; resetEditUI(); applyLayout(); }
+  function setStudio(on) {
+    studio = on;
+    try { localStorage.setItem(`livedrop-studio-${ROOM}`, on ? '1' : '0'); } catch {}
+    if (on && !Object.keys(raw.draft).length && Object.keys(raw.items).length)
+      set(ref(db, rp('draft')), raw.items).catch(errToast);       // el borrador arranca como copia del vivo
+    target = on ? 'draft' : 'items';
+    resetEditUI(); applyLayout();
+    if (on) toast('Modo estudio: editas el BORRADOR y lo envías con "Transición" (Ctrl+Enter)');
+  }
+  async function transition() {
+    const d = raw.draft || {}, l = raw.items || {}, t = now(), out = {};
+    for (const [id, it] of Object.entries(d)) {
+      const o = { ...it };
+      if (isMedia(o.type)) {
+        const li = l[id], vis = o.visible !== false;
+        if (li && li.visible !== false && vis && srcKey(li) === srcKey(o)) {
+          // ya estaba sonando en vivo: no se corta
+          o.playing = !!li.playing; o.offset = num(li.offset, 0); o.startAt = num(li.startAt, t);
+        } else if (vis) { o.playing = true; o.offset = 0; o.startAt = t; }      // entra al vivo: arranca desde 0
+        else { o.playing = false; o.offset = 0; }
+      }
+      out[id] = o;
+    }
+    record('items');
+    await set(ref(db, rp('items')), out).catch(errToast);
+    toast('⇨ Borrador enviado al vivo', 'ok');
+  }
+  function copyLiveToDraft() {
+    record('draft');
+    set(ref(db, rp('draft')), raw.items || {}).then(() => toast('⇦ Vivo copiado al borrador')).catch(errToast);
+  }
+  const stable = v => JSON.stringify(v, (k, val) => val && typeof val === 'object' && !Array.isArray(val)
+    ? Object.keys(val).sort().reduce((a, key) => (a[key] = val[key], a), {}) : val);
+  const stripPlayback = sc => {
+    const o = {};
+    for (const [k, v] of Object.entries(raw[sc] || {})) { const { playing, offset, startAt, createdAt, ...rest } = v || {}; o[k] = rest; }
+    return stable(o);
+  };
+  function refreshDiff() {
+    if (!studio) return;
+    const diff = stripPlayback('items') !== stripPlayback('draft');
+    $('#btn-transition').classList.toggle('pending', diff);
+    $('#diff-note').textContent = diff ? '● Hay cambios sin enviar' : '✓ El borrador es igual al vivo';
+  }
+
+  /* ---------------- autenticación + validación de la clave ---------------- */
   if (KEY.length < 4) return fatal('La clave debe tener al menos 4 caracteres.');
   const auth = getAuth(app);
   try { await signInAnonymously(auth); }
@@ -391,12 +511,11 @@ async function bootMod() {
   $('#auth-state').textContent = '✔ Editor autorizado';
   $('#auth-state').className = 'text-xs text-emerald-400';
 
-
-  /* ---- operaciones ---- */
+  /* ---------------- operaciones ---------------- */
   const maxZ = () => Math.max(0, ...Object.values(items).map(i => i.z));
   const minZ = () => Math.min(0, ...Object.values(items).map(i => i.z));
   const isEnded = (it, d) => !!(d && !it.loop && mediaTime(it, d) >= d - 0.1);
-  const sendVol = throttle((id, v) => patch(id, { volume: v }), 60);
+  const sendVol = throttle((sc, id, v) => write(sc, id, { volume: v }), 60);
 
   const ops = {
     visible(id) {
@@ -406,66 +525,84 @@ async function bootMod() {
     },
     restart(id) { patch(id, { playing: true, offset: 0, startAt: now() }); },
     pause(id) {
-      const it = items[id], d = stage.duration(id);
+      const it = items[id], d = cur().duration(id);
       if (it.playing && !isEnded(it, d)) patch(id, { playing: false, offset: mediaTime(it, d) });
       else patch(id, { playing: true, offset: isEnded(it, d) ? 0 : (it.playing ? 0 : it.offset), startAt: now() });
     },
-    loop(id) { const it = items[id]; patch(id, { loop: !it.loop, offset: mediaTime(it, stage.duration(id)), startAt: now() }); },
+    loop(id) { const it = items[id]; patch(id, { loop: !it.loop, offset: mediaTime(it, cur().duration(id)), startAt: now() }); },
     mute(id) { patch(id, { muted: !items[id].muted }); },
     front(id) { patch(id, { z: maxZ() + 1 }); },
     back(id) { patch(id, { z: minZ() - 1 }); },
-    async del(id, ask = true) {
+    del(id) {
       const it = items[id]; if (!it) return;
-      if (ask && !confirm(`¿Eliminar "${it.name || it.type}"?`)) return;
-      await remove(ref(db, rp(`items/${id}`))).catch(errToast);
-      const shared = k => Object.entries(items).some(([oid, o]) => oid !== id && o[k] && o[k] === it[k]);
-      if (it.mediaId && !shared('mediaId')) remove(ref(db, rp(`media/${it.mediaId}`))).catch(() => {});
-      if (it.storagePath && !shared('storagePath')) deleteObject(sRef(getStorage(app), it.storagePath)).catch(() => {});
+      record(target);
+      remove(ref(db, rp(`${target}/${id}`))).catch(errToast);   // el archivo se conserva para poder deshacer
       if (sel === id) select(null);
+      toast(`🗑️ "${it.name || it.type}" eliminado · Ctrl+Z para deshacer`);
     },
     dup(id) {
-      const it = items[id]; if (!it) return;
+      const it = raw[target][id]; if (!it) return;
       const nid = newId();
-      const copyIt = { ...it, name: (it.name || it.type) + ' (copia)', x: it.x + 3, y: it.y + 3, z: maxZ() + 1, createdAt: now() };
-      if (isMedia(it.type)) Object.assign(copyIt, { startAt: now(), offset: 0 });
-      set(ref(db, rp(`items/${nid}`)), copyIt).then(() => select(nid)).catch(errToast);
+      const c = { ...it, name: (it.name || it.type) + ' (copia)', x: num(it.x, 35) + 3, y: num(it.y, 35) + 3, z: maxZ() + 1, createdAt: now() };
+      if (isMedia(it.type)) Object.assign(c, { startAt: now(), offset: 0 });
+      record(target);
+      set(ref(db, rp(`${target}/${nid}`)), c).then(() => select(nid)).catch(errToast);
     },
-    hideAll() {
+    hideAll() {                                   // botón de pánico: siempre actúa sobre EN VIVO
       const u = {};
-      for (const id of Object.keys(items)) { u[`items/${id}/visible`] = false; u[`items/${id}/playing`] = false; u[`items/${id}/offset`] = 0; }
-      if (Object.keys(u).length) update(ref(db, rp()), u).then(() => toast('Todo oculto 🙈')).catch(errToast);
+      for (const id of Object.keys(scenes.items)) { u[`${id}/visible`] = false; u[`${id}/playing`] = false; u[`${id}/offset`] = 0; }
+      if (!Object.keys(u).length) return;
+      record('items');
+      update(ref(db, rp('items')), u).then(() => toast('🙈 Todo oculto en vivo · Ctrl+Z para deshacer')).catch(errToast);
     },
     async clearAll() {
-      if (!confirm('¿Eliminar TODOS los elementos de la sala? No se puede deshacer.')) return;
-      const paths = Object.values(items).map(i => i.storagePath).filter(Boolean);
+      if (!confirm('¿Eliminar TODO de la sala (en vivo, borrador y archivos subidos)? No se puede deshacer.')) return;
+      const idx = (await get(ref(db, rp('mediaIndex'))).catch(() => null))?.val() || {};
       await remove(ref(db, rp())).catch(errToast);
-      paths.forEach(p => deleteObject(sRef(getStorage(app), p)).catch(() => {}));
+      Object.values(idx).forEach(i => i?.path && deleteObject(sRef(getStorage(app), i.path)).catch(() => {}));
+      hist.undo.length = 0; hist.redo.length = 0; updHist();
       select(null); toast('Sala vaciada', 'ok');
     }
   };
 
-  /* ---- selección ---- */
+  // Limpia archivos subidos que ya no usa ninguna escena (se ejecuta al abrir el panel).
+  async function gcMedia() {
+    try {
+      const [ix, a, b] = await Promise.all(['mediaIndex', 'items', 'draft'].map(p => get(ref(db, rp(p)))));
+      const used = new Set();
+      for (const sc of [a.val() || {}, b.val() || {}]) for (const it of Object.values(sc)) { if (it?.mediaId) used.add(it.mediaId); if (it?.assetId) used.add(it.assetId); }
+      const cutoff = now() - 10 * 60 * 1000;
+      for (const [id, info] of Object.entries(ix.val() || {})) {
+        if (used.has(id) || num(info?.at, 0) > cutoff) continue;
+        remove(ref(db, rp(`media/${id}`))).catch(() => {});
+        remove(ref(db, rp(`mediaIndex/${id}`))).catch(() => {});
+        if (info?.path) deleteObject(sRef(getStorage(app), info.path)).catch(() => {});
+      }
+    } catch {}
+  }
+
+  /* ---------------- selección ---------------- */
   function select(id) {
     sel = id && items[id] ? id : null;
-    for (const n of stage.nodes.values()) n.wrap.classList.toggle('selected', n.id === sel);
+    for (const sc of SCENES) for (const n of S[sc].nodes.values()) n.wrap.classList.toggle('selected', sc === target && n.id === sel);
     renderLayers(); renderProps();
   }
 
-  /* ---- arrastrar y redimensionar ---- */
-  const sendGeom = throttle((id, g) => patch(id, g), 45);
-  const clearGuides = () => $$('.guide', stEl).forEach(g => g.remove());
-  const addGuide = (dir, pct) => {
+  /* ---------------- arrastrar y redimensionar ---------------- */
+  const sendGeom = throttle((sc, id, g) => write(sc, id, g), 45);
+  const clearGuides = () => $$('.guide').forEach(g => g.remove());
+  const addGuide = (el, dir, pct) => {
     const g = document.createElement('div'); g.className = `guide ${dir}`;
     g.style[dir === 'v' ? 'left' : 'top'] = pct >= 100 ? 'calc(100% - 1px)' : pct + '%';
-    stEl.append(g);
+    el.append(g);
   };
-  function snapMove(g, rect) {
+  function snapMove(g, rect, el) {
     clearGuides();
     const tx = 8 / rect.width * 100, ty = 8 / rect.height * 100;
     for (const [line, pos] of [[0, g.x], [50, g.x + g.w / 2], [100, g.x + g.w]])
-      if (Math.abs(pos - line) < tx) { g.x += line - pos; addGuide('v', line); break; }
+      if (Math.abs(pos - line) < tx) { g.x += line - pos; addGuide(el, 'v', line); break; }
     for (const [line, pos] of [[0, g.y], [50, g.y + g.h / 2], [100, g.y + g.h]])
-      if (Math.abs(pos - line) < ty) { g.y += line - pos; addGuide('h', line); break; }
+      if (Math.abs(pos - line) < ty) { g.y += line - pos; addGuide(el, 'h', line); break; }
   }
   function resizeGeom(s, h, dx, dy, keep) {
     let w = s.w + (h.includes('e') ? dx : -dx);
@@ -474,15 +611,15 @@ async function bootMod() {
     w = Math.max(1.5, w); hh = Math.max(1.5, hh);
     return { x: h.includes('w') ? s.x + s.w - w : s.x, y: h.includes('n') ? s.y + s.h - hh : s.y, w, h: hh };
   }
-  stEl.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    const wrap = e.target.closest('.item');
+  for (const sc of SCENES) S[sc].el.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || (studio && sc !== target)) return;
+    const el = S[sc].el, wrap = e.target.closest('.item');
     if (!wrap) return select(null);
     const id = wrap.dataset.id, it = items[id]; if (!it) return;
     if (sel !== id) select(id);
     e.preventDefault();
     drag = {
-      id, wrap, h: e.target.dataset.h || null, px: e.clientX, py: e.clientY, rect: stEl.getBoundingClientRect(),
+      scene: sc, el, id, wrap, h: e.target.dataset.h || null, px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
       s: { x: it.x, y: it.y, w: it.w, h: it.h }, g: null, keep: it.type === 'image' || it.type === 'video'
     };
     try { wrap.setPointerCapture(e.pointerId); } catch {}
@@ -492,38 +629,42 @@ async function bootMod() {
     const dx = (e.clientX - drag.px) / drag.rect.width * 100;
     const dy = (e.clientY - drag.py) / drag.rect.height * 100;
     if (!drag.g && Math.abs(dx) + Math.abs(dy) < 0.2) return;
+    if (!drag.g) record(drag.scene);                       // un paso de historial por arrastre
     let g;
-    if (!drag.h) { g = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy }; if (e.altKey) clearGuides(); else snapMove(g, drag.rect); }
+    if (!drag.h) { g = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy }; if (e.altKey) clearGuides(); else snapMove(g, drag.rect, drag.el); }
     else g = resizeGeom(drag.s, drag.h, dx, dy, drag.keep !== e.shiftKey);
     for (const k in g) g[k] = round2(g[k]);
     drag.g = g;
     Object.assign(drag.wrap.style, { left: g.x + '%', top: g.y + '%', width: g.w + '%', height: g.h + '%' });
-    sendGeom(drag.id, g);
+    sendGeom(drag.scene, drag.id, g);
   });
   const endDrag = () => {
     if (!drag) return;
     const d = drag; drag = null; clearGuides();
-    if (d.g) patch(d.id, d.g);
+    if (d.g) write(d.scene, d.id, d.g);
   };
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
 
-  /* ---- atajos de teclado ---- */
+  /* ---------------- atajos de teclado ---------------- */
   let lastEsc = 0;
   document.addEventListener('keydown', e => {
-    if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (mod && e.key === 'Enter' && studio) { e.preventDefault(); return transition(); }
+    if (e.target.closest('input, textarea, select, [contenteditable]')) return;   // ahí Ctrl+Z deshace el texto
+    if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); return undo(); }
+    if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); return redo(); }
+    if (mod && k === 'd' && sel) { e.preventDefault(); return ops.dup(sel); }
     if (e.key === 'Escape') { if (Date.now() - lastEsc < 500) ops.hideAll(); lastEsc = Date.now(); return select(null); }
-    const it = sel && items[sel]; if (!it) return;
+    const it = sel && items[sel]; if (!it || mod) return;
     const st = e.shiftKey ? 5 : 0.5;
     const mv = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
-    if (mv) { e.preventDefault(); patch(sel, { x: round2(it.x + mv[0]), y: round2(it.y + mv[1]) }); }
+    if (mv) { e.preventDefault(); patch(sel, { x: round2(it.x + mv[0]), y: round2(it.y + mv[1]) }, `nudge:${sel}`); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); ops.del(sel); }
-    else if (e.key.toLowerCase() === 'h') ops.visible(sel);
+    else if (k === 'h') ops.visible(sel);
   });
 
-  /* ---- panel de capas ---- */
-  const layersEl = $('#layers');
-  const rows = new Map();
+  /* ---------------- panel de capas ---------------- */
   const ROW_HTML = `
     <div class="flex items-center gap-1.5">
       <span class="type-badge"></span>
@@ -557,7 +698,7 @@ async function bootMod() {
     vis.textContent = it.visible ? '👁️' : '🚫'; vis.className = 'ib ' + (it.visible ? 'on' : 'bad');
     const mc = $('.media-ctrl', row); mc.hidden = !isMedia(it.type);
     if (!isMedia(it.type)) return;
-    const d = stage.duration(id);
+    const d = cur().duration(id);
     $('[data-act=pause]', row).textContent = it.playing && !isEnded(it, d) ? '⏸️' : '▶️';
     $('[data-act=loop]', row).className = 'ib ' + (it.loop ? 'info' : '');
     const mu = $('[data-act=mute]', row);
@@ -577,40 +718,41 @@ async function bootMod() {
     const current = [...layersEl.children].map(r => r.dataset.id);
     if (current.join() !== sorted.map(s => s[0]).join()) sorted.forEach(([id]) => layersEl.append(rows.get(id)));
     $('#layers-empty').hidden = sorted.length > 0;
-    $('#layer-count').textContent = sorted.length ? `${sorted.length} elemento(s)` : '';
+    $('#layer-count').textContent = (studio ? `${SCENE_NAME[target]} · ` : '') + (sorted.length ? `${sorted.length} elemento(s)` : '');
   }
   layersEl.addEventListener('click', e => {
     const row = e.target.closest('.layer'); if (!row) return;
     const id = row.dataset.id, act = e.target.closest('button[data-act]')?.dataset.act;
     if (act) ops[act](id);
-    if (sel !== id) select(id);
+    if (sel !== id && items[id]) select(id);
   });
   layersEl.addEventListener('input', e => {
     if (e.target.dataset.act !== 'volume') return;
     const id = e.target.closest('.layer').dataset.id, v = +e.target.value / 100;
     $('.vol-label', e.target.closest('.layer')).textContent = Math.round(v * 100) + '%';
-    sendVol(id, v);
+    record(target, `vol:${target}:${id}`);
+    sendVol(target, id, v);
   });
 
-  /* ---- reloj del panel: barras de progreso + "ocultar al terminar" ---- */
-  function tick() {
+  /* ---------------- reloj: progreso + "ocultar al terminar" (solo en vivo) ---------------- */
+  setInterval(() => {
     for (const [id, it] of Object.entries(items)) {
       if (!isMedia(it.type)) continue;
-      const d = stage.duration(id), t = mediaTime(it, d), row = rows.get(id);
-      if (row) {
-        $('.prog', row).style.width = d ? `${clamp(t / d * 100, 0, 100)}%` : '0';
-        $('.time', row).textContent = d ? `${fmtTime(t)} / ${fmtTime(d)}` : fmtTime(t);
-        $('[data-act=pause]', row).textContent = it.playing && !isEnded(it, d) ? '⏸️' : '▶️';
-      }
-      if (it.autoHide && it.visible && it.playing && isEnded(it, d)) {
-        if (!autoHidden.has(id)) { autoHidden.add(id); patch(id, { visible: false, playing: false, offset: 0 }); }
+      const row = rows.get(id); if (!row) continue;
+      const d = cur().duration(id), t = mediaTime(it, d);
+      $('.prog', row).style.width = d ? `${clamp(t / d * 100, 0, 100)}%` : '0';
+      $('.time', row).textContent = d ? `${fmtTime(t)} / ${fmtTime(d)}` : fmtTime(t);
+      $('[data-act=pause]', row).textContent = it.playing && !isEnded(it, d) ? '⏸️' : '▶️';
+    }
+    for (const [id, it] of Object.entries(scenes.items)) {
+      if (!isMedia(it.type)) continue;
+      if (it.autoHide && it.visible && it.playing && isEnded(it, S.items.duration(id))) {
+        if (!autoHidden.has(id)) { autoHidden.add(id); write('items', id, { visible: false, playing: false, offset: 0 }); }
       } else autoHidden.delete(id);
     }
-  }
+  }, 400);
 
-  /* ---- panel de propiedades ---- */
-  const propsBox = $('#props');
-  let propsFor = null;
+  /* ---------------- panel de propiedades ---------------- */
   const field = (label, html) => `<label class="lbl">${label}${html}</label>`;
   function propsHTML(it) {
     const t = it.type;
@@ -656,10 +798,10 @@ async function bootMod() {
   function renderProps() {
     const it = sel && items[sel];
     if (!it) {
-      if (propsFor !== null) { propsBox.innerHTML = '<p class="text-zinc-500 text-xs">Selecciona un elemento en el lienzo o en la lista.</p>'; propsFor = null; }
+      if (propsFor !== null || !propsBox.dataset.init) { propsBox.innerHTML = '<p class="text-zinc-500 text-xs">Selecciona un elemento en el lienzo o en la lista.</p>'; propsFor = null; propsBox.dataset.init = 1; }
       return;
     }
-    const key = `${sel}:${it.type}`;
+    const key = `${target}:${sel}:${it.type}`;
     if (propsFor !== key) { propsBox.innerHTML = propsHTML(it); propsFor = key; }
     $$('[data-f]', propsBox).forEach(el => {
       if (el === document.activeElement) return;
@@ -669,18 +811,19 @@ async function bootMod() {
       else el.value = v ?? (el.type === 'color' ? '#000000' : '');
     });
     const info = $('.src-info', propsBox);
-    if (info) info.textContent = it.mediaId ? '📎 Archivo subido a la sala' : it.src ? `🔗 ${it.src.slice(0, 140)}` : '';
+    if (info) info.textContent = it.mediaId || it.assetId ? '📎 Archivo subido a la sala' : it.src ? `🔗 ${it.src.slice(0, 140)}` : '';
   }
-  let pend = null, pendId = null, pendT = null;
-  const flushProps = () => { clearTimeout(pendT); pendT = null; if (pend && pendId) patch(pendId, pend); pend = null; pendId = null; };
+  let pend = null, pendId = null, pendScene = null, pendT = null;
+  const flushProps = () => { clearTimeout(pendT); pendT = null; if (pend && pendId) write(pendScene, pendId, pend); pend = null; pendId = null; };
   propsBox.addEventListener('input', e => {
     const el = e.target, f = el.dataset.f; if (!f || !sel) return;
     let v;
     if (el.type === 'checkbox') v = el.checked;
     else if (el.type === 'number' || el.type === 'range') { v = parseFloat(el.value); if (!isFinite(v)) return; if (el.dataset.scale) v /= +el.dataset.scale; }
     else v = el.value;
-    if (pendId && pendId !== sel) flushProps();
-    pendId = sel; (pend ||= {})[f] = v;
+    if (pendId && (pendId !== sel || pendScene !== target)) flushProps();
+    record(target, `prop:${target}:${sel}:${f}`);
+    pendId = sel; pendScene = target; (pend ||= {})[f] = v;
     if (!pendT) pendT = setTimeout(flushProps, 60);
   });
   propsBox.addEventListener('click', e => {
@@ -689,7 +832,7 @@ async function bootMod() {
     if (act === 'full') patch(sel, { x: 0, y: 0, w: 100, h: 100 });
     if (act === 'dup') ops.dup(sel);
     if (act === 'ratio') {
-      const m = stage.nodes.get(sel)?.media;
+      const m = cur().nodes.get(sel)?.media;
       const nw = m?.videoWidth || m?.naturalWidth, nh = m?.videoHeight || m?.naturalHeight;
       if (!nw || !nh) return toast('Aún no se conocen las dimensiones del archivo');
       const h = clamp(it.w * (16 / 9) * nh / nw, 1.5, 300);
@@ -697,7 +840,7 @@ async function bootMod() {
     }
   });
 
-  /* ---- formulario "Añadir elemento" ---- */
+  /* ---------------- formulario "Añadir elemento" ---------------- */
   let addType = 'video', busy = false;
   const fileIn = $('#a-file'), urlIn = $('#a-url');
   const progWrap = $('#a-progress'), progBar = progWrap.firstElementChild;
@@ -732,9 +875,10 @@ async function bootMod() {
       throw new Error(`El archivo pesa ${(file.size / MB).toFixed(1)} MB; el máximo en modo gratuito es ${MAX_INLINE_MB} MB. Usa una URL directa.`);
     const data = await readDataURL(file, setProg);
     setProg(0.75);
+    await set(ref(db, rp(`mediaIndex/${id}`)), { kind: 'inline', size: file.size, at: now() });
     await set(ref(db, rp(`media/${id}`)), data);
     mediaCache.set(id, Promise.resolve(URL.createObjectURL(file)));   // el preview no necesita re-descargarlo
-    return { mediaId: id };
+    return { mediaId: id, assetId: id };
   }
   async function uploadStorage(file, id) {
     if (file.size > MAX_STORAGE_MB * MB) throw new Error(`Máximo ${MAX_STORAGE_MB} MB por archivo.`);
@@ -742,7 +886,8 @@ async function bootMod() {
     const r = sRef(getStorage(app), path);
     const task = uploadBytesResumable(r, file, { contentType: file.type });
     await new Promise((res, rej) => task.on('state_changed', s => setProg(s.bytesTransferred / s.totalBytes), rej, res));
-    return { src: await getDownloadURL(r), storagePath: path };
+    await set(ref(db, rp(`mediaIndex/${id}`)), { kind: 'storage', path, size: file.size, at: now() });
+    return { src: await getDownloadURL(r), storagePath: path, assetId: id };
   }
   async function upload(file, id) {
     if (!USE_FIREBASE_STORAGE) return uploadInline(file, id);
@@ -766,6 +911,7 @@ async function bootMod() {
   $('#add-form').addEventListener('submit', async e => {
     e.preventDefault();
     if (busy || !ready) return;
+    const scene = target;                         // se añade a la escena que se edita
     const file = fileIn.files[0], url = urlIn.value.trim();
     const visible = $('#a-visible').checked;
     const id = newId();
@@ -806,25 +952,36 @@ async function bootMod() {
     }
     if (isMedia(item.type)) item.startAt = now();   // el reloj arranca justo al publicar
     try {
-      await set(ref(db, rp(`items/${id}`)), item);
-      toast(`"${item.name}" añadido ✔`, 'ok');
+      record(scene);
+      await set(ref(db, rp(`${scene}/${id}`)), item);
+      toast(`"${item.name}" añadido a ${SCENE_NAME[scene].toLowerCase()} ✔`, 'ok');
       urlIn.value = ''; fileIn.value = ''; $('#a-name').value = ''; $('#a-text').value = '';
       $('#a-file-label').textContent = '📁 Subir archivo local';
-      select(id);
+      if (scene === target) select(id);
     } catch (err) { errToast(err); }
     busy = false; $('#a-submit').disabled = false; setProg(null);
   });
 
-  /* ---- suscripción en tiempo real (al final: todo lo anterior ya está listo) ---- */
+  /* ---------------- suscripción en tiempo real (al final: todo lo anterior ya está listo) ---------------- */
   onValue(ref(db, '.info/connected'), s => {
     $('#conn-dot').className = 'h-2 w-2 rounded-full ' + (s.val() ? 'bg-emerald-400' : 'bg-red-500 animate-pulse');
   });
-  onValue(ref(db, rp('items')), snap => {
-    items = {};
-    for (const [k, v] of Object.entries(snap.val() || {})) if (v && v.type) items[k] = norm(v);
-    if (sel && !items[sel]) sel = null;
-    stage.render(items); renderLayers(); renderProps();
+  let savedStudio = false; try { savedStudio = localStorage.getItem(`livedrop-studio-${ROOM}`) === '1'; } catch {}
+  const firstLoad = new Set();
+  applyLayout();
+  for (const sc of SCENES) onValue(ref(db, rp(sc)), snapV => {
+    raw[sc] = snapV.val() || {};
+    const n = {};
+    for (const [k, v] of Object.entries(raw[sc])) if (v && v.type) n[k] = norm(v);
+    scenes[sc] = n;
+    if (sc === target) { items = n; if (sel && !items[sel]) sel = null; }
+    if (sc === 'items' || studio) S[sc].render(n);
+    if (sc === target) { renderLayers(); renderProps(); }
+    refreshDiff();
+    if (!firstLoad.has(sc)) { firstLoad.add(sc); if (firstLoad.size === 2 && savedStudio) setStudio(true); }
   }, errToast);
+
+  setTimeout(gcMedia, 3000);
 }
 
 /* ------------------------------ arranque ------------------------------ */

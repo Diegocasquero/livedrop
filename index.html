@@ -71,33 +71,51 @@
       </span>
       <span id="auth-state" class="text-xs text-zinc-500">Conectando…</span>
       <div class="ml-auto flex flex-wrap gap-2">
+        <button id="btn-undo" class="btn" title="Deshacer (Ctrl+Z)" disabled>↶ Deshacer</button>
+        <button id="btn-redo" class="btn" title="Rehacer (Ctrl+Y)" disabled>↷</button>
         <button id="btn-copy-obs" class="btn btn-accent">📋 Copiar URL de OBS</button>
         <button id="btn-copy-mod" class="btn">🔑 Copiar URL de mod</button>
-        <button id="btn-hide-all" class="btn btn-warn" title="Oculta y pausa todo (atajo: Esc dos veces)">🙈 Ocultar todo</button>
+        <button id="btn-hide-all" class="btn btn-warn" title="Oculta y pausa todo lo que está EN VIVO (atajo: Esc dos veces)">🙈 Ocultar todo</button>
         <button id="btn-clear" class="btn btn-danger">🧹 Vaciar sala</button>
       </div>
     </header>
 
     <main class="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
       <section class="space-y-4 min-w-0">
-        <!-- Lienzo -->
+        <!-- Lienzo(s) -->
         <div class="card">
-          <div class="flex flex-wrap items-center gap-2 mb-2">
-            <h2 class="font-semibold">Lienzo 1920×1080 <span class="text-zinc-500 font-normal">(vista previa)</span></h2>
+          <div class="flex flex-wrap items-center gap-2 mb-3">
+            <button id="btn-studio" class="btn" title="Edita en un borrador al lado del vivo y envíalo con Transición">🎬 Modo estudio</button>
+            <h2 class="font-semibold">Lienzo 1920×1080</h2>
             <div class="ml-auto flex flex-wrap items-center gap-2 text-xs">
               <span class="text-zinc-500">Fondo:</span>
               <button class="btn btn-xs" data-bg="checker">Cuadros</button>
               <button class="btn btn-xs" data-bg="dark">Negro</button>
               <button class="btn btn-xs" data-bg="green">Verde</button>
               <label class="flex items-center gap-1 ml-2 cursor-pointer select-none">
-                <input type="checkbox" id="monitor-audio" class="accent-fuchsia-500"> 🎧 Escuchar preview
+                <input type="checkbox" id="monitor-audio" class="accent-fuchsia-500"> 🎧 <span id="monitor-label">Escuchar preview</span>
               </label>
             </div>
           </div>
-          <div id="mod-stage" class="stage stage-preview bg-checker"></div>
+          <div id="stages" class="stages">
+            <div id="draft-wrap" class="scene-wrap" hidden>
+              <div class="scene-tag draft" hidden>✏️ BORRADOR <span>no sale en el stream</span></div>
+              <div id="draft-stage" class="stage stage-preview bg-checker"></div>
+            </div>
+            <div id="live-wrap" class="scene-wrap">
+              <div class="scene-tag live" hidden>🔴 EN VIVO <span>lo que ve OBS</span></div>
+              <div id="mod-stage" class="stage stage-preview bg-checker"></div>
+            </div>
+          </div>
+          <div id="studio-bar" class="studio-bar" hidden>
+            <button id="btn-copy-live" class="btn" title="Reemplaza el borrador por lo que está en vivo">⇦ Copiar vivo al borrador</button>
+            <button id="btn-transition" class="btn-transition" title="Ctrl+Enter">⇨ TRANSICIÓN AL VIVO</button>
+            <span id="diff-note" class="text-xs text-zinc-400"></span>
+          </div>
           <p class="mt-2 text-[11px] text-zinc-500">
             Arrastra para mover · esquinas para redimensionar (imágenes/videos mantienen proporción; <kbd>Shift</kbd> = libre) ·
-            <kbd>Alt</kbd> desactiva el imán · Flechas mueven (<kbd>Shift</kbd> ×10) · <kbd>H</kbd> mostrar/ocultar · <kbd>Supr</kbd> eliminar
+            <kbd>Alt</kbd> desactiva el imán · Flechas mueven (<kbd>Shift</kbd> ×10) · <kbd>H</kbd> mostrar/ocultar · <kbd>Supr</kbd> eliminar ·
+            <kbd>Ctrl+Z</kbd> deshacer · <kbd>Ctrl+Y</kbd> rehacer · <kbd>Ctrl+D</kbd> duplicar · <kbd>Ctrl+Enter</kbd> transición
           </p>
         </div>
 
@@ -160,6 +178,10 @@
 
       <!-- Capas -->
       <aside class="card self-start xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] flex flex-col">
+        <div id="scene-tabs" class="grid grid-cols-2 gap-1 mb-3" hidden>
+          <button type="button" class="tab" data-scene="draft">✏️ Editar borrador</button>
+          <button type="button" class="tab" data-scene="items">🔴 Editar en vivo</button>
+        </div>
         <div class="flex items-center mb-2">
           <h2 class="font-semibold">📚 Capas</h2>
           <span id="layer-count" class="ml-2 text-xs text-zinc-500"></span>

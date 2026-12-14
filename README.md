@@ -47,7 +47,11 @@ la página de Realtime Database.
 
 - **Lienzo:** arrastra para mover y usa las esquinas para redimensionar. Las imágenes y los videos mantienen su proporción
   (con `Shift` el tamaño es libre). El imán se pega a los bordes y al centro (`Alt` lo desactiva).
-- **Atajos:** flechas para mover (`Shift` ×10) · `H` mostrar/ocultar · `Supr` eliminar · `Esc` dos veces oculta TODO (botón de pánico).
+- **Modo estudio (🎬):** igual que en OBS. A la izquierda está el **BORRADOR** (no sale en el stream) y a la derecha **EN VIVO**.
+  Preparas todo en el borrador y lo mandas con **⇨ Transición al vivo** (`Ctrl+Enter`). Los videos que ya estaban sonando en vivo no se cortan.
+  Con las pestañas *Editar borrador / Editar en vivo* puedes tocar el vivo directamente si lo necesitas.
+- **Deshacer / Rehacer:** `Ctrl+Z` y `Ctrl+Y` (o los botones ↶ ↷), también después de borrar algo o hacer una transición.
+- **Atajos:** flechas para mover (`Shift` ×10) · `H` mostrar/ocultar · `Supr` eliminar · `Ctrl+D` duplicar · `Esc` dos veces oculta TODO (botón de pánico).
 - **Mostrar** un video o audio lo reproduce desde el inicio. **Ocultar al terminar** lo quita solo cuando acaba (útil para memes).
 - **🎧 Escuchar preview:** por defecto la vista previa está en silencio para que no escuches el audio dos veces.
 
