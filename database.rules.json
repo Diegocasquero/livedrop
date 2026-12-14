@@ -1,0 +1,30 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "secrets": {
+      "$room": {
+        ".read": false,
+        ".write": "auth != null && !data.exists() && $room.matches(/^[a-z0-9_-]{1,40}$/)",
+        ".validate": "newData.isString() && newData.val().length >= 4 && newData.val().length <= 100"
+      }
+    },
+
+    "members": {
+      "$room": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && newData.val() === root.child('secrets').child($room).val()"
+        }
+      }
+    },
+
+    "rooms": {
+      "$room": {
+        ".read": true,
+        ".write": "auth != null && root.child('members').child($room).child(auth.uid).exists()"
+      }
+    }
+  }
+}

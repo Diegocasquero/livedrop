@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LiveDrop · Overlay en vivo para OBS</title>
+  <script>
+    // Vista OBS: fondo transparente desde el primer frame.
+    if (/[?&]view=obs(&|$)/i.test(location.search)) document.documentElement.classList.add('obs');
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Comic+Neue:wght@700&family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ===================== VISTA OBS ===================== -->
+  <div id="obs-root" hidden>
+    <div id="obs-stage" class="stage"></div>
+    <div id="audio-hint" hidden>🔇 Navegador bloqueó el audio: haz clic aquí una vez (en OBS no pasa)</div>
+  </div>
+
+  <!-- ===================== CONFIG FALTANTE ===================== -->
+  <section id="setup" hidden class="min-h-screen flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
+    <div class="max-w-lg w-full rounded-2xl border border-amber-500/40 bg-zinc-900 p-6 space-y-3">
+      <h1 class="text-xl font-extrabold">⚙️ Falta configurar Firebase</h1>
+      <p class="text-zinc-300 text-sm">Abre <code class="text-amber-300">config.js</code> y pega tus credenciales de Firebase
+        (apiKey, databaseURL, etc.). Luego vuelve a subir el proyecto o recarga esta página.</p>
+    </div>
+  </section>
+
+  <!-- ===================== LANDING ===================== -->
+  <section id="landing" hidden class="min-h-screen flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
+    <form id="landing-form" class="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 space-y-4 shadow-2xl">
+      <div>
+        <h1 class="text-2xl font-extrabold tracking-tight">Live<span class="text-fuchsia-400">Drop</span></h1>
+        <p class="text-sm text-zinc-400">Memes, videos, audios y textos en vivo directo al OBS del streamer.</p>
+      </div>
+      <label class="block">
+        <span class="text-xs uppercase tracking-wide text-zinc-400">Nombre de sala</span>
+        <input id="l-room" required maxlength="40" placeholder="ej: canal-de-pepe"
+          class="mt-1 w-full rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 outline-none focus:border-fuchsia-500">
+        <span class="text-[11px] text-zinc-500">Solo minúsculas, números, - y _</span>
+      </label>
+      <label class="block">
+        <span class="text-xs uppercase tracking-wide text-zinc-400">Clave de moderador</span>
+        <div class="mt-1 flex gap-2">
+          <input id="l-key" required minlength="4" maxlength="100" type="password" placeholder="mín. 4 caracteres"
+            class="flex-1 rounded-lg bg-zinc-800 border border-zinc-700 px-3 py-2 outline-none focus:border-fuchsia-500">
+          <button type="button" id="l-gen" class="rounded-lg bg-zinc-800 border border-zinc-700 px-3 text-sm hover:bg-zinc-700" title="Generar clave aleatoria">🎲</button>
+        </div>
+        <span class="text-[11px] text-zinc-500">La primera persona que entra a una sala nueva fija su clave.</span>
+      </label>
+      <button class="w-full rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 py-2.5 font-semibold">Entrar al panel del moderador</button>
+      <div id="l-links" class="hidden space-y-2 text-xs">
+        <div class="text-zinc-400">URL para el OBS del streamer (solo lectura):</div>
+        <code id="l-obs" class="block break-all rounded bg-zinc-800 p-2 text-emerald-300"></code>
+      </div>
+    </form>
+  </section>
+
+  <!-- ===================== PANEL DEL MODERADOR ===================== -->
+  <div id="mod-root" hidden class="min-h-screen bg-zinc-950 text-zinc-100 text-sm">
+    <header class="sticky top-0 z-40 flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur px-4 py-2">
+      <div class="font-extrabold text-lg tracking-tight mr-2">Live<span class="text-fuchsia-400">Drop</span></div>
+      <span class="flex items-center gap-1.5 rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-1">
+        <span id="conn-dot" class="h-2 w-2 rounded-full bg-zinc-500"></span>
+        Sala: <b id="room-name" class="text-fuchsia-300"></b>
+      </span>
+      <span id="auth-state" class="text-xs text-zinc-500">Conectando…</span>
+      <div class="ml-auto flex flex-wrap gap-2">
+        <button id="btn-copy-obs" class="btn btn-accent">📋 Copiar URL de OBS</button>
+        <button id="btn-copy-mod" class="btn">🔑 Copiar URL de mod</button>
+        <button id="btn-hide-all" class="btn btn-warn" title="Oculta y pausa todo (atajo: Esc dos veces)">🙈 Ocultar todo</button>
+        <button id="btn-clear" class="btn btn-danger">🧹 Vaciar sala</button>
+      </div>
+    </header>
+
+    <main class="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+      <section class="space-y-4 min-w-0">
+        <!-- Lienzo -->
+        <div class="card">
+          <div class="flex flex-wrap items-center gap-2 mb-2">
+            <h2 class="font-semibold">Lienzo 1920×1080 <span class="text-zinc-500 font-normal">(vista previa)</span></h2>
+            <div class="ml-auto flex flex-wrap items-center gap-2 text-xs">
+              <span class="text-zinc-500">Fondo:</span>
+              <button class="btn btn-xs" data-bg="checker">Cuadros</button>
+              <button class="btn btn-xs" data-bg="dark">Negro</button>
+              <button class="btn btn-xs" data-bg="green">Verde</button>
+              <label class="flex items-center gap-1 ml-2 cursor-pointer select-none">
+                <input type="checkbox" id="monitor-audio" class="accent-fuchsia-500"> 🎧 Escuchar preview
+              </label>
+            </div>
+          </div>
+          <div id="mod-stage" class="stage stage-preview bg-checker"></div>
+          <p class="mt-2 text-[11px] text-zinc-500">
+            Arrastra para mover · esquinas para redimensionar (imágenes/videos mantienen proporción; <kbd>Shift</kbd> = libre) ·
+            <kbd>Alt</kbd> desactiva el imán · Flechas mueven (<kbd>Shift</kbd> ×10) · <kbd>H</kbd> mostrar/ocultar · <kbd>Supr</kbd> eliminar
+          </p>
+        </div>
+
+        <div class="grid gap-4 lg:grid-cols-2">
+          <!-- Añadir -->
+          <form id="add-form" class="card space-y-3">
+            <h2 class="font-semibold">➕ Añadir elemento</h2>
+            <div class="grid grid-cols-4 gap-1" id="type-tabs">
+              <button type="button" data-type="video" class="tab">🎬 Video</button>
+              <button type="button" data-type="image" class="tab">🖼️ Imagen</button>
+              <button type="button" data-type="audio" class="tab">🔊 Audio</button>
+              <button type="button" data-type="text" class="tab">🔤 Texto</button>
+            </div>
+
+            <div id="src-fields" class="space-y-2">
+              <input id="a-url" type="url" placeholder="Pega URL directa (.mp4 .webm .png .gif .webp .mp3 .wav…)" class="input">
+              <div class="flex items-center gap-2">
+                <span class="text-zinc-500 text-xs">o</span>
+                <label class="flex-1 cursor-pointer rounded-lg border border-dashed border-zinc-700 px-3 py-2 text-center text-xs text-zinc-400 hover:border-fuchsia-500 hover:text-zinc-200">
+                  <span id="a-file-label">📁 Subir archivo local</span>
+                  <input id="a-file" type="file" accept="video/*,image/*,audio/*" class="hidden">
+                </label>
+              </div>
+              <p id="a-limit" class="text-[11px] text-zinc-500"></p>
+            </div>
+
+            <div id="text-fields" class="space-y-2" hidden>
+              <textarea id="a-text" rows="2" placeholder="Escribe el texto…" class="input"></textarea>
+              <div class="grid grid-cols-3 gap-2">
+                <label class="lbl">Color <input id="a-color" type="color" value="#ffffff" class="color"></label>
+                <label class="lbl">Tamaño (px) <input id="a-size" type="number" value="80" min="8" max="400" class="input py-1"></label>
+                <label class="lbl">Fuente
+                  <select id="a-font" class="input py-1">
+                    <option value="anton">Anton</option><option value="impact">Impact</option>
+                    <option value="bangers">Bangers</option><option value="comic">Comic</option>
+                    <option value="montserrat">Montserrat</option><option value="inter">Inter</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <input id="a-name" placeholder="Nombre (opcional)" maxlength="60" class="input">
+            <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
+              <label class="chk"><input type="checkbox" id="a-visible" checked> Mostrar al añadir</label>
+              <label class="chk media-only"><input type="checkbox" id="a-loop"> Bucle</label>
+              <label class="chk media-only"><input type="checkbox" id="a-muted"> Silenciado</label>
+              <label class="chk media-only"><input type="checkbox" id="a-autohide" checked> Ocultar al terminar</label>
+            </div>
+            <div id="a-progress" class="hidden h-1.5 rounded bg-zinc-800 overflow-hidden"><div class="h-full w-0 bg-fuchsia-500 transition-all"></div></div>
+            <button id="a-submit" class="w-full rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 py-2 font-semibold disabled:opacity-50">Añadir al stream</button>
+          </form>
+
+          <!-- Propiedades -->
+          <div class="card">
+            <h2 class="font-semibold mb-2">🎛️ Propiedades</h2>
+            <div id="props" class="space-y-2"><p class="text-zinc-500 text-xs">Selecciona un elemento en el lienzo o en la lista.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Capas -->
+      <aside class="card self-start xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] flex flex-col">
+        <div class="flex items-center mb-2">
+          <h2 class="font-semibold">📚 Capas</h2>
+          <span id="layer-count" class="ml-2 text-xs text-zinc-500"></span>
+        </div>
+        <div id="layers" class="space-y-2 overflow-y-auto pr-1 -mr-1"></div>
+        <p id="layers-empty" class="text-zinc-500 text-xs">Aún no hay elementos. Añade uno abajo del lienzo.</p>
+      </aside>
+    </main>
+  </div>
+
+  <div id="toast-wrap"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
