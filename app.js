@@ -32,6 +32,8 @@ const num = (v, d) => (typeof v === 'number' && isFinite(v)) ? v : d;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const isMedia = t => t === 'video' || t === 'audio';
 const MB = 1024 * 1024;
+// Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
+const APP_VERSION = 22;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
@@ -370,7 +372,17 @@ function bootObs() {
   let vid; try { vid = sessionStorage.getItem('ldv') || newId(); sessionStorage.setItem('ldv', vid); } catch { vid = newId(); }
   const vRef = ref(db, rp(`viewers/${vid}`));
   let count = 0, lastAt = 0, connected = false, offSince = Date.now();
-  const beat = () => connected && set(vRef, { at: serverTimestamp(), n: count, last: lastAt, obs: /OBS\//.test(navigator.userAgent) }).catch(() => {});
+  const beat = () => connected && set(vRef, { at: serverTimestamp(), n: count, last: lastAt, ver: APP_VERSION, obs: /OBS\//.test(navigator.userAgent) }).catch(() => {});
+  // Auto-actualización: si el panel del moderador ya usa una versión más nueva, esta página se recarga sola
+  // (cambiando la URL para saltarse la caché de OBS). Máximo 3 intentos por versión.
+  onValue(ref(db, rp('appVer')), s => {
+    const v = num(s.val(), 0); if (v <= APP_VERSION) return;
+    const key = `ld-reload-${v}`; let tries = 0; try { tries = +sessionStorage.getItem(key) || 0; } catch {}
+    if (tries >= 3) return;
+    try { sessionStorage.setItem(key, String(tries + 1)); } catch {}
+    const u = new URL(location.href); u.searchParams.set('v', `${v}.${Date.now()}`);
+    setTimeout(() => location.replace(u.toString()), 1500 + tries * 20000);
+  });
   const beatSoon = throttle(beat, 2000);
   onValue(ref(db, '.info/connected'), s => {
     connected = !!s.val();
@@ -662,6 +674,8 @@ async function bootMod() {
   try { await set(ref(db, `members/${ROOM}/${uid}`), KEY); }
   catch { return fatal('Clave incorrecta para esta sala (o no publicaste las reglas de database.rules.json).'); }
   ready = true;
+  // Publica la versión del panel: los OBS con versión vieja se recargan solos
+  get(ref(db, rp('appVer'))).then(s => { if (num(s.val(), 0) < APP_VERSION) set(ref(db, rp('appVer')), APP_VERSION).catch(() => {}); }).catch(() => {});
   $('#auth-state').textContent = '✔ Editor autorizado';
   $('#auth-state').className = 'text-xs text-emerald-400';
 
@@ -1342,7 +1356,9 @@ async function bootMod() {
     const stale = live.length && live.every(v => num(v.n, -1) !== mine);
     mismatchSince = stale ? (mismatchSince || Date.now()) : 0;
     const obsN = live.filter(v => v.obs).length;
-    if (!live.length) { el.textContent = '📺 OBS no conectado'; el.className = 'obs-pill off'; el.title = 'Nadie tiene abierta la URL de OBS de esta sala (o se desconectó). Pídele al streamer que actualice la fuente de navegador.'; }
+    const oldVer = live.filter(v => num(v.ver, 0) < APP_VERSION).length;
+    if (live.length && oldVer) { el.textContent = '📺 OBS con versión vieja'; el.className = 'obs-pill warn'; el.title = 'El OBS del streamer usa una versión anterior (sin las funciones nuevas). Que haga clic derecho en la fuente → Propiedades → "Actualizar caché de la página actual". Desde la próxima versión se actualiza solo.'; }
+    else if (!live.length) { el.textContent = '📺 OBS no conectado'; el.className = 'obs-pill off'; el.title = 'Nadie tiene abierta la URL de OBS de esta sala (o se desconectó). Pídele al streamer que actualice la fuente de navegador.'; }
     else if (mismatchSince && Date.now() - mismatchSince > 8000) { el.textContent = '📺 OBS desactualizado'; el.className = 'obs-pill warn'; el.title = 'El OBS está conectado pero no tiene tus últimos cambios. Pídele que haga clic derecho en la fuente → Actualizar.'; }
     else { el.textContent = `📺 OBS conectado${live.length > 1 ? ` (${live.length})` : ''}`; el.className = 'obs-pill ok'; el.title = `${obsN} en OBS · ${live.length - obsN} en navegador · recibiendo cambios en tiempo real`; }
   }, 2000);
