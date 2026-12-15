@@ -99,7 +99,7 @@ html.obs ::-webkit-scrollbar { display: none; }
 .wait-zone {
   position: absolute; left: 0; top: 0; bottom: 0; width: calc(30% / 1.4); display: flex; flex-direction: column;
   align-items: center; justify-content: flex-end; padding-bottom: 10px; text-align: center;
-  font: 800 11px Inter, sans-serif; letter-spacing: .08em; color: #52525b; border-right: 1px dashed #27272a;
+  font: 800 11px Inter, sans-serif; letter-spacing: .08em; color: #52525b;
 }
 .wait-zone span { font-weight: 400; letter-spacing: 0; font-size: 10px; color: #3f3f46; }
 .stage-preview .item.off-canvas { opacity: .75; }
@@ -228,3 +228,13 @@ html.obs #toast-wrap { display: none; }
 .stage.readonly .rot-handle, .stage.readonly .rot-stem, .stage.readonly .item-tools,
 .stage-preview .item.is-wait .rot-handle, .stage-preview .item.is-wait .rot-stem { display: none !important; }
 .wait-icons .stage-preview .item.is-wait .item-tools { display: none !important; }
+
+/* Línea divisoria arrastrable entre la zona de espera y el resto */
+.wait-split { position: absolute; top: 0; bottom: 0; width: 12px; cursor: col-resize; z-index: 2; touch-action: none; }
+.wait-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: 5px; border-left: 2px dashed #3f3f46; transition: border-color .15s; }
+.wait-split::after {
+  content: "⋮"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 14px; height: 40px; border-radius: 6px;
+  background: #27272a; border: 1px solid #3f3f46; color: #a1a1aa; font: 700 14px/38px Inter, sans-serif; text-align: center;
+}
+.wait-split:hover::before, .wait-split.active::before { border-left: 2px solid #d946ef; }
+.wait-split:hover::after, .wait-split.active::after { border-color: #d946ef; color: #fff; }

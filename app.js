@@ -551,6 +551,7 @@ async function bootMod() {
     board.style.height = `${sh * (1 + ZONE.T + effB())}px`;
     Object.assign(st.style, { left: `${(ZONE.L + ZONE.G) * sw}px`, top: `${ZONE.T * sh}px`, width: `${sw}px` });
     wz.style.width = `${(ZONE.L - 0.015) * sw}px`;
+    $('#wait-split').style.left = `${(ZONE.L - 0.015) * sw - 6}px`;   // línea divisoria arrastrable
     $('#zoom-label').textContent = `${Math.round(zoom * 100)}%`;
     S.items.rescale();
   }
@@ -576,7 +577,7 @@ async function bootMod() {
   }
   // L = ancho de la zona de espera (fracción del ancho de la escena)
   function applyZone(size, save = true) {
-    ZONE.L = typeof size === 'number' ? clamp(size, 0.2, 1.8) : (ZONE_SIZES[size] || ZONE_SIZES.grande);
+    ZONE.L = typeof size === 'number' ? clamp(size, 0.12, 2.2) : (ZONE_SIZES[size] || ZONE_SIZES.grande);
     $$('[data-zone]').forEach(b => b.classList.toggle('active', Math.abs(ZONE_SIZES[b.dataset.zone] - ZONE.L) < 0.02));
     if (save) try { localStorage.setItem('livedrop-zoneL', String(ZONE.L)); } catch {}
     if (zoom) applyBoard();
@@ -885,6 +886,18 @@ async function bootMod() {
   };
   $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); relayout(); });
   $$('[data-wview]').forEach(b => b.onclick = () => setWaitView(b.dataset.wview));
+  // Línea divisoria entre la zona de espera y el resto: arrástrala para hacer la espera más ancha o angosta
+  $('#wait-split').addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const sp = e.currentTarget; sp.setPointerCapture(e.pointerId); sp.classList.add('active');
+    const move = ev => {
+      const bx = ev.clientX - $('#board').getBoundingClientRect().left;
+      applyZone(bx / (1920 * zoom) + 0.015, false); relayout();
+    };
+    const up = () => { sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); sp.classList.remove('active'); applyZone(ZONE.L); relayout(); };
+    sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up);
+  });
   setWaitView(waitView);
   let savedZone = ZONE_SIZES.grande; try { savedZone = parseFloat(localStorage.getItem('livedrop-zoneL')) || ZONE_SIZES.grande; } catch {}
   applyZone(savedZone);
@@ -930,7 +943,7 @@ async function bootMod() {
   let savedZoom = 0; try { savedZoom = parseFloat(localStorage.getItem('livedrop-zoom')) || 0; } catch {}
   requestAnimationFrame(() => {
     if (!savedZoom) return fitView();
-    zoom = savedZoom; applyBoard();
+    zoom = savedZoom; applyBoard(); relayout();
     wsEl.scrollLeft = 0; wsEl.scrollTop = Math.max(0, ZONE.T * 1080 * zoom - (wsEl.clientHeight - 1080 * zoom) / 2);   // escena centrada en vertical
   });
   // 2) Divisor entre la escena y Capas: arrastrar = Capas más ancha/angosta; doble clic o ◀▶ = contraer/expandir.
