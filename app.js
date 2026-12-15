@@ -234,10 +234,12 @@ class Stage {
   apply(n, it, T = { geo: 0, fade: 0 }) {
     const w = n.wrap;
     const geoTr = T.geo ? ['left', 'top', 'width', 'height'].map(p => `${p} ${T.geo}ms ${EASE}`) : [];
+    const lay = this.opts.layout?.(n.id);       // panel: la zona de espera se dibuja en cuadrícula local
     const setGeom = () => {
       if (this.opts.isDragging?.(n.id)) return;
-      w.style.left = it.x + '%'; w.style.top = it.y + '%';
-      w.style.width = it.w + '%'; w.style.height = it.h + '%';
+      const gm = lay || it;
+      w.style.left = gm.x + '%'; w.style.top = gm.y + '%';
+      w.style.width = gm.w + '%'; w.style.height = gm.h + '%';
     };
     w.style.zIndex = String(Math.round(it.z));
     if (this.interactive) {
@@ -281,7 +283,8 @@ class Stage {
   applyText(n, it) {
     if (!it || !n.textEl) return;
     // en la zona de espera el texto se ve en miniatura (proporcional a su tamaño real)
-    const mini = it.fw && !inCanvas(it) ? Math.min(1, it.w / it.fw) : 1;
+    const lay = this.opts.layout?.(n.id);
+    const mini = lay ? Math.min(1, lay.w / (it.fw || it.w)) : 1;
     const s = this.scale * mini, t = n.textEl;
     t.textContent = it.text || '';
     t.style.color = it.color || '#ffffff';
@@ -470,6 +473,7 @@ async function bootMod() {
     isDragging: id => drag && drag.scene === scene && drag.id === id,
     selected: () => (target === scene ? sel : null),
     forceMute: () => !monitor,
+    layout: id => layoutMap.get(id),
     onMediaError: id => target === scene && toast(`No se pudo cargar "${scenes[scene][id]?.name || id}". ¿La URL es directa y pública?`, 'error', 5000)
   });
   const S = { items: mkStage($('#mod-stage'), 'items') };
@@ -511,6 +515,7 @@ async function bootMod() {
   let propsFor = null;
   function applyLayout() {
     items = scenes.items;
+    computeLayout();
     S.items.render(scenes.items);
     renderLayers(); renderProps();
   }
@@ -545,41 +550,34 @@ async function bootMod() {
   }
   const fitIn = (c, w, h) => { const k = Math.min(c.w / w, c.h / h); return { x: round2(c.x + (c.w - w * k) / 2), y: round2(c.y + (c.h - h * k) / 2), w: round2(w * k), h: round2(h * k) }; };
   const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-  // Primer hueco libre de la cuadrícula. Guarda el tamaño "real" (fw/fh) para recuperarlo al entrar a escena.
-  function waitSpot(w, h, exceptId) {
-    const waiting = Object.entries(items).filter(([id, i]) => id !== exceptId && i.visible && !centerIn(i)).map(([, i]) => i);
-    const cells = waitGrid();
-    const cell = cells.find(c => !waiting.some(i => overlaps(i, c))) || cells[waiting.length % cells.length];
-    return { ...fitIn(cell, w, h), fw: round2(w), fh: round2(h) };
-  }
-  /* La zona de espera se ordena SOLA en cuadrícula (nada se encima).
-   * El orden sigue la posición: si sueltas algo arriba a la izquierda, queda en las primeras casillas.
-   * Los elementos ocultos no ocupan casilla. */
-  function arrangeWaiting() {
-    if (!ready || drag) return;
-    const list = Object.entries(items).filter(([, i]) => i.visible && !centerIn(i));
+  /* La zona de espera se dibuja en cuadrícula SOLO en esta pantalla (no se escribe en Firebase):
+   * así no hay "baile" aunque haya varias pestañas o mods con distintos tamaños de zona.
+   * En Firebase un elemento en espera solo guarda su orden (wo) y su tamaño real (fw/fh). */
+  const PARK = { x: -400, y: 0 };                                  // posición "aparcada", fuera de todo
+  const woOf = i => num(i.wo, num(i.createdAt, 0));
+  let layoutMap = new Map();
+  function computeLayout() {
+    layoutMap = new Map();
+    const list = Object.entries(items).filter(([, i]) => i.visible && !centerIn(i)).sort((a, b) => woOf(a[1]) - woOf(b[1]));
     if (!list.length) return;
     const cells = waitGrid(list.length);
-    const cw = cells[0].w, ch = cells[0].h, x0 = cells[0].x, y0 = cells[0].y;
-    const cols = cells.filter(c => c.y === y0).length, step = cells.length > cols ? cells[cols].y - y0 : ch;
-    const stepX = cols > 1 ? cells[1].x - x0 : cw;
-    const key = i => {
-      const cx = i.x + i.w / 2, cy = i.y + i.h / 2;
-      return [Math.floor((cy - y0) / step), clamp(Math.floor((cx - x0) / stepX), 0, cols - 1), cx];
-    };
-    list.sort((a, b) => { const ka = key(a[1]), kb = key(b[1]); return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2] || (a[1].createdAt || 0) - (b[1].createdAt || 0); });
-    const u = {};
-    list.forEach(([id, it], k) => {
-      const fw = it.fw || it.w, fh = it.fh || it.h;
-      const p = fitIn(cells[k % cells.length], fw, fh);
-      if (['x', 'y', 'w', 'h'].some(f => Math.abs(p[f] - it[f]) > 0.05) || !it.fw) {
-        for (const [f, v] of Object.entries({ ...p, fw, fh })) u[`${id}/${f}`] = v;
-      }
-    });
-    if (Object.keys(u).length) update(ref(db, rp('items')), u).catch(errToast);
+    list.forEach(([id, it], k) => layoutMap.set(id, fitIn(cells[k % cells.length], it.fw || it.w, it.fh || it.h)));
   }
-  let arrangeT = 0;
-  const arrangeSoon = () => { clearTimeout(arrangeT); arrangeT = setTimeout(arrangeWaiting, 350); };
+  const relayout = () => { computeLayout(); S.items.render(scenes.items); };
+  const maxWo = () => Math.max(0, ...Object.values(items).map(woOf));
+  // Datos para mandar algo a la espera (al final de la cola, o en la posición wo indicada)
+  function waitSpot(w, h, wo) {
+    return { ...PARK, w: round2(w), h: round2(h), fw: round2(w), fh: round2(h), wo: wo ?? Math.max(now(), maxWo() + 1) };
+  }
+  // Orden (wo) según dónde se soltó dentro de la zona de espera
+  function woAtDrop(id, g) {
+    const others = Object.entries(items).filter(([oid, i]) => oid !== id && i.visible && !centerIn(i)).map(([, i]) => i).sort((a, b) => woOf(a) - woOf(b));
+    const cells = waitGrid(others.length + 1), cx = g.x + g.w / 2, cy = g.y + g.h / 2;
+    let k = 0, best = Infinity;
+    cells.slice(0, others.length + 1).forEach((c, i) => { const d = (c.x + c.w / 2 - cx) ** 2 + ((c.y + c.h / 2 - cy) * 9 / 16) ** 2; if (d < best) { best = d; k = i; } });
+    const prev = others[k - 1], next = others[k];
+    return prev && next ? (woOf(prev) + woOf(next)) / 2 : prev ? woOf(prev) + 1 : next ? woOf(next) - 1 : now();
+  }
 
   /* ---------------- autenticación + validación de la clave ---------------- */
   if (KEY.length < 4) return fatal('La clave debe tener al menos 4 caracteres.');
@@ -616,7 +614,7 @@ async function bootMod() {
     mute(id) { patch(id, { muted: !items[id].muted }); },
     out(id) {                                   // sacar de escena → zona de espera
       const it = items[id]; if (!it) return;
-      patch(id, { ...waitSpot(it.fw || it.w, it.fh || it.h, id), playing: false, offset: 0 });
+      patch(id, { ...waitSpot(it.w, it.h), playing: false, offset: 0 });   // su tamaño en escena es su tamaño real
     },
     front(id) { patch(id, { z: maxZ() + 1 }); },
     back(id) { patch(id, { z: minZ() - 1 }); },
@@ -705,14 +703,15 @@ async function bootMod() {
     const id = wrap.dataset.id, it = items[id]; if (!it) return;
     if (sel !== id) select(id);
     e.preventDefault();
+    const lay = layoutMap.get(id), gm = lay || it;          // en espera: se agarra la miniatura que se ve
     drag = {
-      scene: sc, el, id, wrap, h: e.target.dataset.h || null, px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
-      s: { x: it.x, y: it.y, w: it.w, h: it.h }, g: null, keep: it.type === 'image' || it.type === 'video',
-      wasIn: inCanvas(it)
+      scene: sc, el, id, wrap, h: lay ? null : (e.target.dataset.h || null), px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
+      s: { x: gm.x, y: gm.y, w: gm.w, h: gm.h }, g: null, keep: it.type === 'image' || it.type === 'video',
+      wasIn: inCanvas(gm), fromWait: !!lay
     };
     const r0 = drag.rect;                        // punto agarrado, en % de la escena, relativo a la esquina del elemento
-    drag.px0 = (e.clientX - r0.left) / r0.width * 100 - it.x;
-    drag.py0 = (e.clientY - r0.top) / r0.height * 100 - it.y;
+    drag.px0 = (e.clientX - r0.left) / r0.width * 100 - gm.x;
+    drag.py0 = (e.clientY - r0.top) / r0.height * 100 - gm.y;
     try { wrap.setPointerCapture(e.pointerId); } catch {}
   });
   window.addEventListener('pointermove', e => {
@@ -728,17 +727,18 @@ async function bootMod() {
     g.x = clamp(g.x, -ZONE.L * 100 - g.w + 4, 100 + ZONE.R * 100 - 4); g.y = clamp(g.y, -ZONE.T * 100 - g.h + 4, 100 + ZONE.B * 100 - 4);
     for (const k in g) g[k] = round2(g[k]);
     drag.g = g;
-    const nowIn = inCanvas(g);
-    if (nowIn !== drag.wasIn) {                  // cruzó el borde de la escena
+    const nowIn = inCanvas(g), crossed = nowIn !== drag.wasIn;
+    if (crossed) {                               // cruzó el borde de la escena
       drag.wasIn = nowIn;
       const it = items[drag.id];
       // al entrar, recupera su tamaño real (en la espera está en miniatura), manteniendo el punto agarrado
-      if (nowIn && !drag.h && it?.fw && it.fw > g.w * 1.05) {
+      const FW = it?.fw || it?.w, FH = it?.fh || it?.h;
+      if (nowIn && !drag.h && FW && FW > g.w * 1.05) {
         const px = drag.s.x + dx + (drag.px0 ?? 0), py = drag.s.y + dy + (drag.py0 ?? 0);
         const rx = (px - g.x) / g.w, ry = (py - g.y) / g.h;
-        const ng = { x: px - rx * it.fw, y: py - ry * it.fh, w: it.fw, h: it.fh };
+        const ng = { x: px - rx * FW, y: py - ry * FH, w: FW, h: FH };
         drag.s = { x: ng.x - dx, y: ng.y - dy, w: ng.w, h: ng.h };
-        drag.px0 = rx * it.fw; drag.py0 = ry * it.fh;
+        drag.px0 = rx * FW; drag.py0 = ry * FH;
         for (const k in ng) g[k] = round2(ng[k]);
         drag.g = g;
       }
@@ -746,15 +746,20 @@ async function bootMod() {
       drag.el.classList.toggle('drop-hint', nowIn);
     }
     Object.assign(drag.wrap.style, { left: g.x + '%', top: g.y + '%', width: g.w + '%', height: g.h + '%' });
-    sendGeom(drag.scene, drag.id, g);
+    if (nowIn || crossed) sendGeom(drag.scene, drag.id, g);   // en la espera no hace falta avisar a nadie
   });
   const endDrag = () => {
     if (!drag) return;
     const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
-    if (d.g) write(d.scene, d.id, d.g);
-    arrangeSoon();
+    if (!d.g) return;
+    const it = items[d.id];
+    if (centerIn(d.g)) { write(d.scene, d.id, d.g); return; }            // quedó en la escena
+    // quedó en la zona de espera: se guarda su orden y su tamaño real (si venía de la escena, ese es su tamaño)
+    const fw = d.fromWait ? (it?.fw || d.g.w) : d.s.w, fh = d.fromWait ? (it?.fh || d.g.h) : d.s.h;
+    write(d.scene, d.id, { ...waitSpot(fw, fh, woAtDrop(d.id, d.g)) });
+    relayout();
   };
-  $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); arrangeSoon(); });
+  $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); relayout(); });
   let savedZone = ZONE_SIZES.grande; try { savedZone = parseFloat(localStorage.getItem('livedrop-zoneL')) || ZONE_SIZES.grande; } catch {}
   applyZone(savedZone);
 
@@ -767,11 +772,11 @@ async function bootMod() {
     const move = ev => {
       const H = Math.max(120, H0 + ev.clientY - y0);
       const sw = H * 16 / 9 / (1 + ZONE.T + ZONE.B);              // ancho de la escena para esa altura
-      applyZone(W / sw - 1 - ZONE.R, false);
+      applyZone(W / sw - 1 - ZONE.R, false); relayout();
     };
     const up = () => {
       h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.classList.remove('active');
-      applyZone(ZONE.L); arrangeSoon();
+      applyZone(ZONE.L); relayout();
     };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
   });
@@ -819,6 +824,7 @@ async function bootMod() {
     const it = sel && items[sel]; if (!it || mod) return;
     const st = e.shiftKey ? 5 : 0.5;
     const mv = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
+    if (mv && layoutMap.has(sel)) return;          // en la espera el orden es automático
     if (mv) { e.preventDefault(); patch(sel, { x: round2(it.x + mv[0]), y: round2(it.y + mv[1]) }, `nudge:${sel}`); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); ops.del(sel); }
     else if (k === 'h') ops.visible(sel);
@@ -915,7 +921,7 @@ async function bootMod() {
         if (!autoHidden.has(id)) {
           autoHidden.add(id);
           write('items', id, { visible: false, playing: false, offset: 0 });               // se desvanece en OBS…
-          setTimeout(() => items[id] && write('items', id, { ...waitSpot(it.fw || it.w, it.fh || it.h, id), visible: true }), (fx.fade ? fx.fadeMs : 0) + 250);   // …y vuelve a la espera
+          setTimeout(() => items[id] && write('items', id, { ...waitSpot(it.w, it.h), visible: true }), (fx.fade ? fx.fadeMs : 0) + 250);   // …y vuelve a la espera
         }
       } else autoHidden.delete(id);
     }
@@ -1110,7 +1116,7 @@ async function bootMod() {
         Object.assign(item, {
           name: item.name || (file ? file.name : decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || type)).slice(0, 60),
           x: round2(pos.x), y: round2(pos.y), w: round2(pos.w), h: round2(pos.h), fit: 'contain',
-          ...(pos.fw ? { fw: pos.fw, fh: pos.fh } : {})
+          ...(pos.fw ? { fw: pos.fw, fh: pos.fh, wo: pos.wo } : {})
         });
         if (isMedia(type)) Object.assign(item, {
           muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked,
@@ -1165,8 +1171,8 @@ async function bootMod() {
     for (const [k, v] of Object.entries(raw[sc])) if (v && v.type) n[k] = norm(v);
     scenes[sc] = n;
     if (sc === target) { items = n; if (sel && !items[sel]) sel = null; }
+    if (sc === 'items') computeLayout();
     S[sc].render(n, num(raw[sc]._fx?.at, 0));
-    arrangeSoon();
     if (sc === target) { renderLayers(); renderProps(); }
   }, errToast);
 
