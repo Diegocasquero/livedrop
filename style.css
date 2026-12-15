@@ -160,3 +160,29 @@ html.obs #toast-wrap { display: none; }
 .obs-pill.ok   { color: #86efac; border-color: #166534; background: #052e16; }
 .obs-pill.warn { color: #fde68a; border-color: #a16207; background: #422006; }
 .obs-pill.off  { color: #a1a1aa; border-color: #3f3f46; background: #18181b; }
+
+/* ---------- Paneles redimensionables ---------- */
+.mod-main { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1280px) {
+  .mod-main { grid-template-columns: minmax(0, 1fr) 10px var(--side, 400px); column-gap: 6px; }
+  .mod-main.side-closed #side-panel { display: none; }
+}
+.side-split { display: none; }
+@media (min-width: 1280px) {
+  .side-split {
+    display: flex; align-items: flex-start; justify-content: center; position: sticky; top: 64px; height: calc(100vh - 80px);
+    cursor: col-resize; border-radius: 6px; touch-action: none;
+  }
+  .side-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; border-radius: 2px; background: #27272a; transition: background .15s; }
+  .side-split:hover::before, .side-split.active::before { background: #d946ef; }
+}
+#side-toggle {
+  position: relative; z-index: 1; margin-top: 8px; width: 18px; height: 34px; border-radius: 6px; border: 1px solid #3f3f46;
+  background: #18181b; color: #a1a1aa; font-size: 9px; cursor: pointer; padding: 0;
+}
+#side-toggle:hover { color: #fff; border-color: #d946ef; }
+.ws-resize {
+  height: 14px; margin-top: 2px; display: flex; align-items: center; justify-content: center; cursor: row-resize; touch-action: none; border-radius: 6px;
+}
+.ws-resize span { width: 60px; height: 4px; border-radius: 4px; background: #3f3f46; transition: background .15s, width .15s; }
+.ws-resize:hover span, .ws-resize.active span { background: #d946ef; width: 90px; }

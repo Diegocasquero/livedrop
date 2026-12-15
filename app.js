@@ -516,15 +516,16 @@ async function bootMod() {
   }
   /* ---------- zona de espera: tamaño + cuadrícula ---------- */
   // Todo se mide en % de la escena (x: 0–100 = ancho de la escena, y: 0–100 = alto). La espera está en x < 0.
-  function applyZone(size) {
-    ZONE.L = ZONE_SIZES[size] || ZONE_SIZES.grande;
+  // L = ancho de la zona de espera (fracción del ancho de la escena). Lo cambian los botones o el borde arrastrable.
+  function applyZone(size, save = true) {
+    ZONE.L = typeof size === 'number' ? clamp(size, 0.2, 1.8) : (ZONE_SIZES[size] || ZONE_SIZES.grande);
     const fw = 1 + ZONE.L + ZONE.R, fh = 1 + ZONE.T + ZONE.B;
     const ws = $('#workspace'), st = $('#mod-stage'), wz = $('.wait-zone');
     ws.style.aspectRatio = `${fw * 16} / ${fh * 9}`;
     Object.assign(st.style, { left: `${ZONE.L / fw * 100}%`, top: `${ZONE.T / fh * 100}%`, width: `${100 / fw}%` });
     wz.style.width = `${(ZONE.L - 0.015) / fw * 100}%`;
-    $$('[data-zone]').forEach(b => b.classList.toggle('active', b.dataset.zone === size));
-    try { localStorage.setItem('livedrop-zone', size); } catch {}
+    $$('[data-zone]').forEach(b => b.classList.toggle('active', Math.abs(ZONE_SIZES[b.dataset.zone] - ZONE.L) < 0.02));
+    if (save) try { localStorage.setItem('livedrop-zoneL', String(ZONE.L)); } catch {}
     S.items.rescale();
   }
   // Cuadrícula de casillas 4:3 dentro de la zona de espera. n = cuántas deben caber (0 = tamaño cómodo).
@@ -754,8 +755,54 @@ async function bootMod() {
     arrangeSoon();
   };
   $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); arrangeSoon(); });
-  let savedZone = 'grande'; try { savedZone = localStorage.getItem('livedrop-zone') || 'grande'; } catch {}
+  let savedZone = ZONE_SIZES.grande; try { savedZone = parseFloat(localStorage.getItem('livedrop-zoneL')) || ZONE_SIZES.grande; } catch {}
   applyZone(savedZone);
+
+  /* ---- panel redimensionable con el mouse ---- */
+  // 1) Borde inferior del lienzo: arrastrar abajo = escena más grande (espera más angosta); arriba = al revés.
+  $('#ws-resize').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const ws = $('#workspace'), W = ws.clientWidth, H0 = ws.clientHeight, y0 = e.clientY;
+    const h = e.currentTarget; h.setPointerCapture(e.pointerId); h.classList.add('active');
+    const move = ev => {
+      const H = Math.max(120, H0 + ev.clientY - y0);
+      const sw = H * 16 / 9 / (1 + ZONE.T + ZONE.B);              // ancho de la escena para esa altura
+      applyZone(W / sw - 1 - ZONE.R, false);
+    };
+    const up = () => {
+      h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.classList.remove('active');
+      applyZone(ZONE.L); arrangeSoon();
+    };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+  });
+  // 2) Divisor entre la escena y Capas: arrastrar = Capas más ancha/angosta; doble clic o ◀▶ = contraer/expandir.
+  const mainEl = $('#mod-main'), split = $('#side-split');
+  let sideW = 400, sideOpen = true;
+  try { sideW = parseInt(localStorage.getItem('livedrop-sideW')) || 400; sideOpen = localStorage.getItem('livedrop-sideOpen') !== '0'; } catch {}
+  const applySide = () => {
+    mainEl.style.setProperty('--side', sideOpen ? `${sideW}px` : '0px');
+    mainEl.classList.toggle('side-closed', !sideOpen);
+    $('#side-toggle').textContent = sideOpen ? '▶' : '◀';
+    $('#side-toggle').title = sideOpen ? 'Contraer Capas' : 'Mostrar Capas';
+    try { localStorage.setItem('livedrop-sideW', String(sideW)); localStorage.setItem('livedrop-sideOpen', sideOpen ? '1' : '0'); } catch {}
+    requestAnimationFrame(() => S.items.rescale());
+  };
+  applySide();
+  $('#side-toggle').addEventListener('click', e => { e.stopPropagation(); sideOpen = !sideOpen; applySide(); });
+  split.addEventListener('dblclick', () => { sideOpen = !sideOpen; applySide(); });
+  split.addEventListener('pointerdown', e => {
+    if (e.target.id === 'side-toggle') return;
+    e.preventDefault();
+    const x0 = e.clientX, w0 = sideOpen ? sideW : 0;
+    split.setPointerCapture(e.pointerId); split.classList.add('active');
+    const move = ev => {
+      const w = w0 + (x0 - ev.clientX);
+      if (w < 160) { sideOpen = false; } else { sideOpen = true; sideW = clamp(w, 260, Math.min(900, window.innerWidth * 0.6)); }
+      applySide();
+    };
+    const up = () => { split.removeEventListener('pointermove', move); split.removeEventListener('pointerup', up); split.classList.remove('active'); };
+    split.addEventListener('pointermove', move); split.addEventListener('pointerup', up);
+  });
   $('#workspace').addEventListener('pointerdown', e => { if (e.target.id === 'workspace' || e.target.classList.contains('wait-zone')) select(null); });
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);

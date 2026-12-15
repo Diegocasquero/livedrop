@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Comic+Neue:wght@700&family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 
@@ -81,7 +81,7 @@
       </div>
     </header>
 
-    <main class="grid gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+    <main id="mod-main" class="mod-main p-4">
       <section class="space-y-4 min-w-0">
         <!-- Lienzo estilo OBS: escena + zona gris alrededor -->
         <div class="card">
@@ -107,6 +107,7 @@
             <div class="wait-zone">ZONA DE ESPERA<br><span>el streamer no ve esto · arrastra a la escena →</span></div>
             <div id="mod-stage" class="stage stage-preview bg-checker"></div>
           </div>
+          <div id="ws-resize" class="ws-resize" title="Arrastra hacia abajo para agrandar la escena (o hacia arriba para agrandar la zona de espera)"><span></span></div>
           <label class="chk mt-3 text-xs text-zinc-300">
             <input type="checkbox" id="fx-fade" checked> ✨ Aparecer / ocultar con fundido en OBS (sin cortes bruscos)
           </label>
@@ -175,7 +176,8 @@
       </section>
 
       <!-- Capas -->
-      <aside class="card self-start xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] flex flex-col">
+      <div id="side-split" class="side-split" title="Arrastra para cambiar el ancho · doble clic para contraer"><button id="side-toggle" type="button">▶</button></div>
+      <aside id="side-panel" class="card self-start xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] flex flex-col">
         <div class="flex items-center mb-2">
           <h2 class="font-semibold">📚 Capas</h2>
           <span id="layer-count" class="ml-2 text-xs text-zinc-500"></span>
@@ -187,6 +189,6 @@
   </div>
 
   <div id="toast-wrap"></div>
-  <script type="module" src="app.js?v=11"></script>
+  <script type="module" src="app.js?v=12"></script>
 </body>
 </html>
