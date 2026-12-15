@@ -42,7 +42,7 @@ const inCanvas = it => it.x < 100 && it.x + it.w > 0 && it.y < 100 && it.y + it.
 const centerIn = it => { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; return cx >= 0 && cx <= 100 && cy >= 0 && cy <= 100; };
 // Márgenes del área gris alrededor de la escena, en fracciones del tamaño de la escena.
 // L = zona de espera a la izquierda (se puede agrandar desde el panel).
-const ZONE = { L: 0.7, R: 0.05, T: 0.06, B: 0.06 };
+const ZONE = { L: 0.7, R: 0.14, T: 0.12, B: 0.12 };   // R/T/B: margen gris a la derecha, arriba y abajo de la escena
 const ZONE_SIZES = { normal: 0.4, grande: 0.7, enorme: 1.1 };
 const ICON = { video: '🎬', image: '🖼️', audio: '🔊', text: '🔤' };
 const FONTS = {
