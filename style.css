@@ -48,11 +48,8 @@ html.obs ::-webkit-scrollbar { display: none; }
 .stage-preview .item { cursor: move; }
 .stage-preview .item:hover  { outline: 1px dashed rgba(217,70,239,.7); }
 .stage-preview .item.selected { outline: 2px solid #d946ef; outline-offset: 0; }
-.stage-preview .item.is-hidden { opacity: .3 !important; filter: grayscale(1); }
-.stage-preview .item.is-hidden::after {
-  content: "OCULTO"; position: absolute; top: 4px; left: 4px;
-  font: 700 10px Inter, sans-serif; color: #fff; background: #52525b; padding: 1px 5px; border-radius: 4px;
-}
+/* Lo oculto no se dibuja en el lienzo: solo aparece en Capas (🚫) para volver a mostrarlo */
+.stage-preview .item.is-hidden { display: none !important; }
 .item-label {
   position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; max-width: 100%;
   font: 600 10px/1.4 Inter, sans-serif; color: #fff; background: #a21caf; padding: 0 5px; border-radius: 3px;

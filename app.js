@@ -38,6 +38,8 @@ const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
 // ¿El elemento toca el rectángulo de la escena (0–100%)? Lo que está totalmente fuera NO se ve ni suena en OBS.
 const inCanvas = it => it.x < 100 && it.x + it.w > 0 && it.y < 100 && it.y + it.h > 0;
+// Al soltar, decide el CENTRO: centro dentro de la escena = en escena; centro fuera = va a la zona de espera.
+const centerIn = it => { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; return cx >= 0 && cx <= 100 && cy >= 0 && cy <= 100; };
 // Márgenes del área gris alrededor de la escena, en fracciones del tamaño de la escena.
 // L = zona de espera a la izquierda (se puede agrandar desde el panel).
 const ZONE = { L: 0.7, R: 0.05, T: 0.06, B: 0.06 };
@@ -543,24 +545,39 @@ async function bootMod() {
   const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   // Primer hueco libre de la cuadrícula. Guarda el tamaño "real" (fw/fh) para recuperarlo al entrar a escena.
   function waitSpot(w, h, exceptId) {
-    const waiting = Object.entries(items).filter(([id, i]) => id !== exceptId && !inCanvas(i)).map(([, i]) => i);
+    const waiting = Object.entries(items).filter(([id, i]) => id !== exceptId && i.visible && !centerIn(i)).map(([, i]) => i);
     const cells = waitGrid();
     const cell = cells.find(c => !waiting.some(i => overlaps(i, c))) || cells[waiting.length % cells.length];
     return { ...fitIn(cell, w, h), fw: round2(w), fh: round2(h) };
   }
-  // Ordena todo lo que está en espera en cuadrícula
-  function tidyWaiting() {
-    const list = Object.entries(items).filter(([, i]) => !inCanvas(i)).sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
-    if (!list.length) return toast('No hay nada en la zona de espera');
-    const cells = waitGrid(list.length), u = {};
+  /* La zona de espera se ordena SOLA en cuadrícula (nada se encima).
+   * El orden sigue la posición: si sueltas algo arriba a la izquierda, queda en las primeras casillas.
+   * Los elementos ocultos no ocupan casilla. */
+  function arrangeWaiting() {
+    if (!ready || drag) return;
+    const list = Object.entries(items).filter(([, i]) => i.visible && !centerIn(i));
+    if (!list.length) return;
+    const cells = waitGrid(list.length);
+    const cw = cells[0].w, ch = cells[0].h, x0 = cells[0].x, y0 = cells[0].y;
+    const cols = cells.filter(c => c.y === y0).length, step = cells.length > cols ? cells[cols].y - y0 : ch;
+    const stepX = cols > 1 ? cells[1].x - x0 : cw;
+    const key = i => {
+      const cx = i.x + i.w / 2, cy = i.y + i.h / 2;
+      return [Math.floor((cy - y0) / step), clamp(Math.floor((cx - x0) / stepX), 0, cols - 1), cx];
+    };
+    list.sort((a, b) => { const ka = key(a[1]), kb = key(b[1]); return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2] || (a[1].createdAt || 0) - (b[1].createdAt || 0); });
+    const u = {};
     list.forEach(([id, it], k) => {
       const fw = it.fw || it.w, fh = it.fh || it.h;
       const p = fitIn(cells[k % cells.length], fw, fh);
-      for (const [f, v] of Object.entries({ ...p, fw, fh })) u[`${id}/${f}`] = v;
+      if (['x', 'y', 'w', 'h'].some(f => Math.abs(p[f] - it[f]) > 0.05) || !it.fw) {
+        for (const [f, v] of Object.entries({ ...p, fw, fh })) u[`${id}/${f}`] = v;
+      }
     });
-    record('items');
-    update(ref(db, rp('items')), u).then(() => toast('🧹 Zona de espera ordenada')).catch(errToast);
+    if (Object.keys(u).length) update(ref(db, rp('items')), u).catch(errToast);
   }
+  let arrangeT = 0;
+  const arrangeSoon = () => { clearTimeout(arrangeT); arrangeT = setTimeout(arrangeWaiting, 350); };
 
   /* ---------------- autenticación + validación de la clave ---------------- */
   if (KEY.length < 4) return fatal('La clave debe tener al menos 4 caracteres.');
@@ -733,9 +750,9 @@ async function bootMod() {
     if (!drag) return;
     const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
     if (d.g) write(d.scene, d.id, d.g);
+    arrangeSoon();
   };
-  $$('[data-zone]').forEach(b => b.onclick = () => applyZone(b.dataset.zone));
-  $('#btn-tidy').onclick = () => ready && tidyWaiting();
+  $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); arrangeSoon(); });
   let savedZone = 'grande'; try { savedZone = localStorage.getItem('livedrop-zone') || 'grande'; } catch {}
   applyZone(savedZone);
   $('#workspace').addEventListener('pointerdown', e => { if (e.target.id === 'workspace' || e.target.classList.contains('wait-zone')) select(null); });
@@ -1101,6 +1118,7 @@ async function bootMod() {
     scenes[sc] = n;
     if (sc === target) { items = n; if (sel && !items[sel]) sel = null; }
     S[sc].render(n, num(raw[sc]._fx?.at, 0));
+    arrangeSoon();
     if (sc === target) { renderLayers(); renderProps(); }
   }, errToast);
 
