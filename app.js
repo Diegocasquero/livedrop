@@ -247,6 +247,7 @@ class Stage {
       setGeom();
       w.style.opacity = String(it.opacity);
       w.classList.toggle('is-hidden', !it.visible);
+      w.classList.toggle('hidden-wait', !it.visible && !centerIn(it));   // oculto en la espera: no se dibuja
       w.classList.toggle('off-canvas', it.visible && !inCanvas(it));
       w.classList.toggle('selected', this.opts.selected?.() === n.id);
       n.label.textContent = it.name || it.type;
