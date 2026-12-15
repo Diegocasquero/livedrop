@@ -19,7 +19,7 @@
 
 import { firebaseConfig, USE_FIREBASE_STORAGE, MAX_INLINE_MB, MAX_STORAGE_MB } from './config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getDatabase, ref, set, update, remove, onValue, get } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+import { getDatabase, ref, set, update, remove, onValue, get, onDisconnect, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { getStorage, ref as sRef, uploadBytesResumable, getDownloadURL, deleteObject } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
 
@@ -38,8 +38,10 @@ const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
 // ¿El elemento toca el rectángulo de la escena (0–100%)? Lo que está totalmente fuera NO se ve ni suena en OBS.
 const inCanvas = it => it.x < 100 && it.x + it.w > 0 && it.y < 100 && it.y + it.h > 0;
-// Zona de espera (izquierda de la escena) en unidades del lienzo: x de -32 a -2
-const WAIT_X0 = -31, WAIT_W = 28;
+// Márgenes del área gris alrededor de la escena, en fracciones del tamaño de la escena.
+// L = zona de espera a la izquierda (se puede agrandar desde el panel).
+const ZONE = { L: 0.7, R: 0.05, T: 0.06, B: 0.06 };
+const ZONE_SIZES = { normal: 0.4, grande: 0.7, enorme: 1.1 };
 const ICON = { video: '🎬', image: '🖼️', audio: '🔊', text: '🔤' };
 const FONTS = {
   anton: "'Anton', Impact, sans-serif",
@@ -275,7 +277,9 @@ class Stage {
   }
   applyText(n, it) {
     if (!it || !n.textEl) return;
-    const s = this.scale, t = n.textEl;
+    // en la zona de espera el texto se ve en miniatura (proporcional a su tamaño real)
+    const mini = it.fw && !inCanvas(it) ? Math.min(1, it.w / it.fw) : 1;
+    const s = this.scale * mini, t = n.textEl;
     t.textContent = it.text || '';
     t.style.color = it.color || '#ffffff';
     t.style.fontSize = `${it.fontSize * s}px`;
@@ -339,10 +343,26 @@ function bootObs() {
   const hint = $('#audio-hint');
   lockListeners.add(locked => { hint.hidden = !locked; if (!locked) stage.syncAll(); });
   onValue(ref(db, rp('settings')), s => { stage.settings = { ...FX_DEFAULT, ...(s.val() || {}) }; });
+
+  /* Señal de vida: el panel del moderador ve si este OBS está conectado y al día (rooms/{sala}/viewers/{id}) */
+  let vid; try { vid = sessionStorage.getItem('ldv') || newId(); sessionStorage.setItem('ldv', vid); } catch { vid = newId(); }
+  const vRef = ref(db, rp(`viewers/${vid}`));
+  let count = 0, lastAt = 0, connected = false, offSince = Date.now();
+  const beat = () => connected && set(vRef, { at: serverTimestamp(), n: count, last: lastAt, obs: /OBS\//.test(navigator.userAgent) }).catch(() => {});
+  const beatSoon = throttle(beat, 2000);
+  onValue(ref(db, '.info/connected'), s => {
+    connected = !!s.val();
+    if (connected) { onDisconnect(vRef).remove().catch(() => {}); beat(); }
+    else offSince = Date.now();
+  });
+  // Si pierde la conexión más de 30 s, se recarga sola (útil si el PC del streamer se suspendió o cambió de red)
+  setInterval(() => { if (connected) beat(); else if (Date.now() - offSince > 30000) location.reload(); }, 5000);
+
   onValue(ref(db, rp('items')), snap => {
     const raw = snap.val() || {}, items = {};
     for (const [k, v] of Object.entries(raw)) if (v && v.type) items[k] = norm(v);
     stage.render(items, num(raw._fx?.at, 0));
+    count = Object.keys(items).length; lastAt = now(); beatSoon();
   }, err => console.error('[LiveDrop] Error leyendo la sala:', err));
 }
 
@@ -491,13 +511,55 @@ async function bootMod() {
     S.items.render(scenes.items);
     renderLayers(); renderProps();
   }
-  // Sitio libre en la zona de espera para un elemento (en cascada)
-  function waitSpot(w, h) {
-    const ww = Math.min(w, WAIT_W), hh = h * ww / w;
-    const bottoms = Object.values(items).filter(i => !inCanvas(i) && i.x < 0).map(i => i.y + i.h);
-    let y = bottoms.length ? Math.max(...bottoms) + 3 : 0;          // debajo del último en espera
-    if (y + hh > 100) y = 0;                                         // si no cabe, vuelve arriba
-    return { x: WAIT_X0 + (WAIT_W - ww) / 2, y, w: ww, h: hh };
+  /* ---------- zona de espera: tamaño + cuadrícula ---------- */
+  // Todo se mide en % de la escena (x: 0–100 = ancho de la escena, y: 0–100 = alto). La espera está en x < 0.
+  function applyZone(size) {
+    ZONE.L = ZONE_SIZES[size] || ZONE_SIZES.grande;
+    const fw = 1 + ZONE.L + ZONE.R, fh = 1 + ZONE.T + ZONE.B;
+    const ws = $('#workspace'), st = $('#mod-stage'), wz = $('.wait-zone');
+    ws.style.aspectRatio = `${fw * 16} / ${fh * 9}`;
+    Object.assign(st.style, { left: `${ZONE.L / fw * 100}%`, top: `${ZONE.T / fh * 100}%`, width: `${100 / fw}%` });
+    wz.style.width = `${(ZONE.L - 0.015) / fw * 100}%`;
+    $$('[data-zone]').forEach(b => b.classList.toggle('active', b.dataset.zone === size));
+    try { localStorage.setItem('livedrop-zone', size); } catch {}
+    S.items.rescale();
+  }
+  // Cuadrícula de casillas 4:3 dentro de la zona de espera. n = cuántas deben caber (0 = tamaño cómodo).
+  function waitGrid(n = 0) {
+    const cols = ZONE.L >= 1 ? 4 : ZONE.L >= 0.6 ? 3 : 2;
+    const gx = 1.2, gy = gx * 16 / 9;                            // mismo hueco en píxeles en ambos ejes
+    const x0 = -ZONE.L * 100 + 1.5, zw = ZONE.L * 100 - 3;
+    const y0 = -ZONE.T * 100 + 1.5, zh = (1 + ZONE.T + ZONE.B) * 100 - 3;
+    const cw = (zw - gx * (cols - 1)) / cols;
+    let ch = cw * 4 / 3;                                         // casilla 4:3 en píxeles
+    const fitRows = Math.max(1, Math.floor((zh + gy) / (ch + gy)));
+    if (n > cols * fitRows) { const rows = Math.ceil(n / cols); ch = (zh - gy * (rows - 1)) / rows; }
+    const rows = Math.max(1, Math.floor((zh + gy) / (ch + gy)));
+    const cells = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push({ x: x0 + c * (cw + gx), y: y0 + r * (ch + gy), w: cw, h: ch });
+    return cells;
+  }
+  const fitIn = (c, w, h) => { const k = Math.min(c.w / w, c.h / h); return { x: round2(c.x + (c.w - w * k) / 2), y: round2(c.y + (c.h - h * k) / 2), w: round2(w * k), h: round2(h * k) }; };
+  const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  // Primer hueco libre de la cuadrícula. Guarda el tamaño "real" (fw/fh) para recuperarlo al entrar a escena.
+  function waitSpot(w, h, exceptId) {
+    const waiting = Object.entries(items).filter(([id, i]) => id !== exceptId && !inCanvas(i)).map(([, i]) => i);
+    const cells = waitGrid();
+    const cell = cells.find(c => !waiting.some(i => overlaps(i, c))) || cells[waiting.length % cells.length];
+    return { ...fitIn(cell, w, h), fw: round2(w), fh: round2(h) };
+  }
+  // Ordena todo lo que está en espera en cuadrícula
+  function tidyWaiting() {
+    const list = Object.entries(items).filter(([, i]) => !inCanvas(i)).sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
+    if (!list.length) return toast('No hay nada en la zona de espera');
+    const cells = waitGrid(list.length), u = {};
+    list.forEach(([id, it], k) => {
+      const fw = it.fw || it.w, fh = it.fh || it.h;
+      const p = fitIn(cells[k % cells.length], fw, fh);
+      for (const [f, v] of Object.entries({ ...p, fw, fh })) u[`${id}/${f}`] = v;
+    });
+    record('items');
+    update(ref(db, rp('items')), u).then(() => toast('🧹 Zona de espera ordenada')).catch(errToast);
   }
 
   /* ---------------- autenticación + validación de la clave ---------------- */
@@ -535,7 +597,7 @@ async function bootMod() {
     mute(id) { patch(id, { muted: !items[id].muted }); },
     out(id) {                                   // sacar de escena → zona de espera
       const it = items[id]; if (!it) return;
-      patch(id, { ...waitSpot(it.w, it.h), playing: false, offset: 0 });
+      patch(id, { ...waitSpot(it.fw || it.w, it.fh || it.h, id), playing: false, offset: 0 });
     },
     front(id) { patch(id, { z: maxZ() + 1 }); },
     back(id) { patch(id, { z: minZ() - 1 }); },
@@ -629,6 +691,9 @@ async function bootMod() {
       s: { x: it.x, y: it.y, w: it.w, h: it.h }, g: null, keep: it.type === 'image' || it.type === 'video',
       wasIn: inCanvas(it)
     };
+    const r0 = drag.rect;                        // punto agarrado, en % de la escena, relativo a la esquina del elemento
+    drag.px0 = (e.clientX - r0.left) / r0.width * 100 - it.x;
+    drag.py0 = (e.clientY - r0.top) / r0.height * 100 - it.y;
     try { wrap.setPointerCapture(e.pointerId); } catch {}
   });
   window.addEventListener('pointermove', e => {
@@ -641,13 +706,23 @@ async function bootMod() {
     if (!drag.h) { g = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy }; if (e.altKey) clearGuides(); else snapMove(g, drag.rect, drag.el); }
     else g = resizeGeom(drag.s, drag.h, dx, dy, drag.keep !== e.shiftKey);
     // límites: que siempre quede algo dentro del área gris
-    g.x = clamp(g.x, -32 - g.w + 4, 108 - 4); g.y = clamp(g.y, -8 - g.h + 4, 108 - 4);
+    g.x = clamp(g.x, -ZONE.L * 100 - g.w + 4, 100 + ZONE.R * 100 - 4); g.y = clamp(g.y, -ZONE.T * 100 - g.h + 4, 100 + ZONE.B * 100 - 4);
     for (const k in g) g[k] = round2(g[k]);
     drag.g = g;
     const nowIn = inCanvas(g);
     if (nowIn !== drag.wasIn) {                  // cruzó el borde de la escena
       drag.wasIn = nowIn;
       const it = items[drag.id];
+      // al entrar, recupera su tamaño real (en la espera está en miniatura), manteniendo el punto agarrado
+      if (nowIn && !drag.h && it?.fw && it.fw > g.w * 1.05) {
+        const px = drag.s.x + dx + (drag.px0 ?? 0), py = drag.s.y + dy + (drag.py0 ?? 0);
+        const rx = (px - g.x) / g.w, ry = (py - g.y) / g.h;
+        const ng = { x: px - rx * it.fw, y: py - ry * it.fh, w: it.fw, h: it.fh };
+        drag.s = { x: ng.x - dx, y: ng.y - dy, w: ng.w, h: ng.h };
+        drag.px0 = rx * it.fw; drag.py0 = ry * it.fh;
+        for (const k in ng) g[k] = round2(ng[k]);
+        drag.g = g;
+      }
       if (it && isMedia(it.type)) write(drag.scene, drag.id, nowIn ? { playing: true, offset: 0, startAt: now() } : { playing: false, offset: 0 });
       drag.el.classList.toggle('drop-hint', nowIn);
     }
@@ -659,6 +734,10 @@ async function bootMod() {
     const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
     if (d.g) write(d.scene, d.id, d.g);
   };
+  $$('[data-zone]').forEach(b => b.onclick = () => applyZone(b.dataset.zone));
+  $('#btn-tidy').onclick = () => ready && tidyWaiting();
+  let savedZone = 'grande'; try { savedZone = localStorage.getItem('livedrop-zone') || 'grande'; } catch {}
+  applyZone(savedZone);
   $('#workspace').addEventListener('pointerdown', e => { if (e.target.id === 'workspace' || e.target.classList.contains('wait-zone')) select(null); });
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
@@ -771,7 +850,7 @@ async function bootMod() {
         if (!autoHidden.has(id)) {
           autoHidden.add(id);
           write('items', id, { visible: false, playing: false, offset: 0 });               // se desvanece en OBS…
-          setTimeout(() => items[id] && write('items', id, { ...waitSpot(it.w, it.h), visible: true }), (fx.fade ? fx.fadeMs : 0) + 250);   // …y vuelve a la espera
+          setTimeout(() => items[id] && write('items', id, { ...waitSpot(it.fw || it.w, it.fh || it.h, id), visible: true }), (fx.fade ? fx.fadeMs : 0) + 250);   // …y vuelve a la espera
         }
       } else autoHidden.delete(id);
     }
@@ -965,7 +1044,8 @@ async function bootMod() {
         const pos = direct ? { x: type === 'audio' ? 2 : 50 - w / 2, y: type === 'audio' ? 2 : 50 - h / 2, w, h } : waitSpot(w, h);
         Object.assign(item, {
           name: item.name || (file ? file.name : decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || type)).slice(0, 60),
-          x: round2(pos.x), y: round2(pos.y), w: round2(pos.w), h: round2(pos.h), fit: 'contain'
+          x: round2(pos.x), y: round2(pos.y), w: round2(pos.w), h: round2(pos.h), fit: 'contain',
+          ...(pos.fw ? { fw: pos.fw, fh: pos.fh } : {})
         });
         if (isMedia(type)) Object.assign(item, {
           muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked,
@@ -991,9 +1071,28 @@ async function bootMod() {
 
   /* ---------------- suscripción en tiempo real (al final: todo lo anterior ya está listo) ---------------- */
   onValue(ref(db, rp('settings')), s => { fx = { ...FX_DEFAULT, ...(s.val() || {}) }; S.items.settings = fx; showFx(); });
+  let wasOnline = null;
   onValue(ref(db, '.info/connected'), s => {
-    $('#conn-dot').className = 'h-2 w-2 rounded-full ' + (s.val() ? 'bg-emerald-400' : 'bg-red-500 animate-pulse');
+    const on = !!s.val();
+    $('#conn-dot').className = 'h-2 w-2 rounded-full ' + (on ? 'bg-emerald-400' : 'bg-red-500 animate-pulse');
+    if (wasOnline === true && !on) toast('⚠️ Sin conexión con Firebase: tus cambios NO llegan al streamer hasta que vuelva', 'error', 8000);
+    if (wasOnline === false && on) toast('✔ Conexión recuperada', 'ok');
+    wasOnline = on;
   });
+  /* ¿El OBS del streamer está conectado y recibiendo los cambios? */
+  let viewers = {}, mismatchSince = 0;
+  onValue(ref(db, rp('viewers')), s => { viewers = s.val() || {}; }, () => {});
+  setInterval(() => {
+    const el = $('#obs-state'); if (!el) return;
+    const live = Object.values(viewers).filter(v => v && now() - num(v.at, 0) < 20000);
+    const mine = Object.keys(scenes.items).length;
+    const stale = live.length && live.every(v => num(v.n, -1) !== mine);
+    mismatchSince = stale ? (mismatchSince || Date.now()) : 0;
+    const obsN = live.filter(v => v.obs).length;
+    if (!live.length) { el.textContent = '📺 OBS no conectado'; el.className = 'obs-pill off'; el.title = 'Nadie tiene abierta la URL de OBS de esta sala (o se desconectó). Pídele al streamer que actualice la fuente de navegador.'; }
+    else if (mismatchSince && Date.now() - mismatchSince > 8000) { el.textContent = '📺 OBS desactualizado'; el.className = 'obs-pill warn'; el.title = 'El OBS está conectado pero no tiene tus últimos cambios. Pídele que haga clic derecho en la fuente → Actualizar.'; }
+    else { el.textContent = `📺 OBS conectado${live.length > 1 ? ` (${live.length})` : ''}`; el.className = 'obs-pill ok'; el.title = `${obsN} en OBS · ${live.length - obsN} en navegador · recibiendo cambios en tiempo real`; }
+  }, 2000);
   applyLayout();
   for (const sc of SCENES) onValue(ref(db, rp(sc)), snapV => {
     raw[sc] = snapV.val() || {};
