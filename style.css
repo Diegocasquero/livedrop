@@ -204,3 +204,27 @@ html.obs #toast-wrap { display: none; }
 .wait-icons .stage-preview .item.is-wait::after { display: none; }
 .wait-icons .stage-preview .item.is-wait .handle { display: none !important; }
 .wait-icons .stage-preview .item.is-wait .media { border-radius: 4px; }
+
+/* ---------- Rotar y espejo ---------- */
+.item .media, .item .text-content, .item .audio-chip { transform-origin: center; }
+.rot-handle {
+  position: absolute; left: 50%; top: -34px; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%;
+  background: #fff; color: #111; border: 2px solid #d946ef; display: none; align-items: center; justify-content: center;
+  font: 700 13px/1 Inter, sans-serif; cursor: grab; z-index: 3; box-shadow: 0 2px 8px rgba(0,0,0,.5);
+}
+.rot-handle:active { cursor: grabbing; }
+.rot-stem { position: absolute; left: 50%; top: -12px; width: 2px; height: 12px; margin-left: -1px; background: #d946ef; display: none; pointer-events: none; }
+.item-tools {
+  position: absolute; left: 50%; top: calc(100% + 10px); transform: translateX(-50%); display: none; gap: 2px; padding: 3px;
+  background: #27272a; border: 1px solid #3f3f46; border-radius: 9px; z-index: 3; box-shadow: 0 4px 14px rgba(0,0,0,.5);
+}
+.item-tools button {
+  width: 30px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: #e4e4e7; font: 700 14px Inter, sans-serif; cursor: pointer;
+}
+.item-tools button:hover { background: #3f3f46; color: #fff; }
+.stage-preview .item.selected .rot-handle { display: flex; }
+.stage-preview .item.selected .rot-stem, .stage-preview .item.selected .item-tools { display: block; }
+.stage-preview .item.selected .item-tools { display: flex; }
+.stage.readonly .rot-handle, .stage.readonly .rot-stem, .stage.readonly .item-tools,
+.stage-preview .item.is-wait .rot-handle, .stage-preview .item.is-wait .rot-stem { display: none !important; }
+.wait-icons .stage-preview .item.is-wait .item-tools { display: none !important; }

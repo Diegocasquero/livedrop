@@ -214,6 +214,12 @@ class Stage {
       for (const h of ['nw', 'ne', 'sw', 'se']) {
         const d = document.createElement('div'); d.className = `handle h-${h}`; d.dataset.h = h; wrap.append(d);
       }
+      // manija de rotación (círculo arriba) + barrita de herramientas (abajo)
+      const stem = document.createElement('div'); stem.className = 'rot-stem'; wrap.append(stem);
+      const rot = document.createElement('div'); rot.className = 'rot-handle'; rot.dataset.rot = '1'; rot.title = 'Arrastra para rotar (Shift = de 15° en 15°)'; rot.textContent = '⟳'; wrap.append(rot);
+      const tools = document.createElement('div'); tools.className = 'item-tools';
+      tools.innerHTML = '<button data-tool="flipx" title="Espejo horizontal">⇋</button><button data-tool="flipy" title="Espejo vertical">⇵</button><button data-tool="rot0" title="Quitar rotación">0°</button>';
+      wrap.append(tools); n.tools = tools;
     }
     this.el.append(wrap); this.nodes.set(id, n);
     return n;
@@ -233,7 +239,7 @@ class Stage {
   }
   apply(n, it, T = { geo: 0, fade: 0 }) {
     const w = n.wrap;
-    const geoTr = T.geo ? ['left', 'top', 'width', 'height'].map(p => `${p} ${T.geo}ms ${EASE}`) : [];
+    const geoTr = T.geo ? ['left', 'top', 'width', 'height', 'transform'].map(p => `${p} ${T.geo}ms ${EASE}`) : [];
     const lay = this.opts.layout?.(n.id);       // panel: la zona de espera se dibuja en cuadrícula local
     const setGeom = () => {
       if (this.opts.isDragging?.(n.id)) return;
@@ -242,6 +248,12 @@ class Stage {
       w.style.width = gm.w + '%'; w.style.height = gm.h + '%';
     };
     w.style.zIndex = String(Math.round(it.z));
+    // rotación (todo el elemento) y espejo (solo el contenido, para que las manijas no se volteen)
+    const rot = lay ? 0 : num(it.rot, 0);                       // en la zona de espera no se gira
+    if (!this.opts.isRotating?.(n.id)) w.style.transform = rot ? `rotate(${rot}deg)` : '';
+    if (n.tools) n.tools.style.transform = `translateX(-50%) rotate(${-rot}deg)`;   // la barrita siempre derecha
+    const inner = n.textEl || (it.type !== 'audio' ? n.media : n.chip);
+    if (inner) inner.style.transform = (it.flipX || it.flipY) ? `scale(${it.flipX ? -1 : 1}, ${it.flipY ? -1 : 1})` : '';
     if (this.interactive) {
       // panel: sin fundidos (respuesta inmediata)
       w.style.transition = this.opts.animate?.() && T.geo ? geoTr.join(',') : '';
@@ -478,6 +490,7 @@ async function bootMod() {
     selected: () => (target === scene ? sel : null),
     forceMute: () => !monitor,
     layout: id => layoutMap.get(id),
+    isRotating: id => drag && drag.mode === 'rot' && drag.id === id,
     isWait: it => isWait(it),
     onMediaError: id => target === scene && toast(`No se pudo cargar "${scenes[scene][id]?.name || id}". ¿La URL es directa y pública?`, 'error', 5000)
   });
@@ -670,6 +683,9 @@ async function bootMod() {
     },
     loop(id) { const it = items[id]; patch(id, { loop: !it.loop, offset: mediaTime(it, cur().duration(id)), startAt: now() }); },
     mute(id) { patch(id, { muted: !items[id].muted }); },
+    flipx(id) { patch(id, { flipX: !items[id].flipX }); },
+    flipy(id) { patch(id, { flipY: !items[id].flipY }); },
+    rot0(id) { patch(id, { rot: 0 }); },
     out(id) {                                   // regresar a la zona de espera con sus últimas dimensiones
       const it = items[id]; if (!it) return;
       patch(id, { ...waitSpot(it.w, it.h), playing: false, offset: 0 });   // su tamaño en escena es su tamaño real
@@ -747,13 +763,22 @@ async function bootMod() {
     for (const [line, pos] of [[0, g.y], [50, g.y + g.h / 2], [100, g.y + g.h]])
       if (Math.abs(pos - line) < ty) { g.y += line - pos; addGuide(el, 'h', line); break; }
   }
-  function resizeGeom(s, h, dx, dy, keep) {
-    let w = s.w + (h.includes('e') ? dx : -dx);
-    let hh = s.h + (h.includes('s') ? dy : -dy);
-    if (keep) { const r = s.w / s.h; if (Math.abs(w / s.w) >= Math.abs(hh / s.h)) hh = w / r; else w = hh * r; }
-    w = Math.max(1.5, w); hh = Math.max(1.5, hh);
-    return { x: h.includes('w') ? s.x + s.w - w : s.x, y: h.includes('n') ? s.y + s.h - hh : s.y, w, h: hh };
+  // Redimensionar respetando la rotación: la esquina opuesta queda fija en pantalla.
+  function resizeGeom(s, h, dx, dy, keep, rotDeg = 0, W = 1920, H = 1080) {
+    const th = rotDeg * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th);
+    const dxp = dx * W / 100, dyp = dy * H / 100;
+    const lx = dxp * c + dyp * sn, ly = -dxp * sn + dyp * c;          // movimiento en los ejes del elemento
+    const w0 = s.w * W / 100, h0 = s.h * H / 100;
+    let w = w0 + (h.includes('e') ? lx : -lx), hh = h0 + (h.includes('s') ? ly : -ly);
+    if (keep) { const r = w0 / h0; if (Math.abs(w / w0) >= Math.abs(hh / h0)) hh = w / r; else w = hh * r; }
+    w = Math.max(W * 0.015, w); hh = Math.max(H * 0.015, hh);
+    const ax = h.includes('e') ? -1 : 1, ay = h.includes('s') ? -1 : 1; // esquina opuesta (fija)
+    const cx0 = s.x * W / 100 + w0 / 2, cy0 = s.y * H / 100 + h0 / 2;
+    const Px = cx0 + (ax * w0 / 2) * c - (ay * h0 / 2) * sn, Py = cy0 + (ax * w0 / 2) * sn + (ay * h0 / 2) * c;
+    const cx = Px - ((ax * w / 2) * c - (ay * hh / 2) * sn), cy = Py - ((ax * w / 2) * sn + (ay * hh / 2) * c);
+    return { x: (cx - w / 2) / W * 100, y: (cy - hh / 2) / H * 100, w: w / W * 100, h: hh / H * 100 };
   }
+  const sendRot = throttle((sc, id, r) => write(sc, id, { rot: r }), 45);
   for (const sc of SCENES) S[sc].el.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     const el = S[sc].el, wrap = e.target.closest('.item');
@@ -761,11 +786,19 @@ async function bootMod() {
     const id = wrap.dataset.id, it = items[id]; if (!it) return;
     if (sel !== id) select(id);
     e.preventDefault();
+    const tool = e.target.closest('[data-tool]')?.dataset.tool;
+    if (tool) { e.stopPropagation(); return ops[tool](id); }
+    if (e.target.dataset.rot) {                                  // girar con la manija
+      const r = wrap.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      drag = { mode: 'rot', scene: sc, el, id, wrap, cx, cy, r0: num(it.rot, 0), a0: Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI, rot: null };
+      try { wrap.setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
     const lay = layoutMap.get(id), gm = lay || it;          // en espera: se agarra tal como se ve en la fila
     drag = {
       scene: sc, el, id, wrap, h: (lay && waitView === 'icons') ? null : (e.target.dataset.h || null), px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
       s: { x: gm.x, y: gm.y, w: gm.w, h: gm.h }, g: null, keep: it.type === 'image' || it.type === 'video',
-      wasIn: inCanvas(gm), fromWait: !!lay
+      wasIn: inCanvas(gm), fromWait: !!lay, rot0: lay ? 0 : num(it.rot, 0)
     };
     const r0 = drag.rect;                        // punto agarrado, en % de la escena, relativo a la esquina del elemento
     drag.px0 = (e.clientX - r0.left) / r0.width * 100 - gm.x;
@@ -786,6 +819,17 @@ async function bootMod() {
   window.addEventListener('pointermove', e => { if (!drag) return; lastPtr = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, shiftKey: e.shiftKey }; onDragMove(lastPtr); if (!autoT) autoT = requestAnimationFrame(autoScroll); });
   function onDragMove(e) {
     if (!drag) return;
+    if (drag.mode === 'rot') {
+      if (drag.rot === null) record(drag.scene);
+      let r = drag.r0 + Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx) * 180 / Math.PI - drag.a0;
+      r = ((r + 180) % 360 + 360) % 360 - 180;                    // entre -180 y 180
+      if (e.shiftKey) r = Math.round(r / 15) * 15;                 // de 15° en 15°
+      else if (!e.altKey) for (const m of [-180, -90, 0, 90, 180]) if (Math.abs(r - m) < 4) r = m;   // imán en 0/90/180
+      drag.rot = Math.round(r * 10) / 10;
+      drag.wrap.style.transform = drag.rot ? `rotate(${drag.rot}deg)` : '';
+      sendRot(drag.scene, drag.id, drag.rot);
+      return;
+    }
     drag.rect = drag.el.getBoundingClientRect();           // la escena pudo moverse por el scroll
     const dx = (e.clientX - drag.rect.left) / drag.rect.width * 100 - drag.sx;
     const dy = (e.clientY - drag.rect.top) / drag.rect.height * 100 - drag.sy;
@@ -793,7 +837,7 @@ async function bootMod() {
     if (!drag.g) record(drag.scene);                       // un paso de historial por arrastre
     let g;
     if (!drag.h) { g = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy }; if (e.altKey) clearGuides(); else snapMove(g, drag.rect, drag.el); }
-    else g = resizeGeom(drag.s, drag.h, dx, dy, drag.keep !== e.shiftKey);
+    else g = resizeGeom(drag.s, drag.h, dx, dy, drag.keep !== e.shiftKey, drag.rot0 || 0, drag.rect.width, drag.rect.height);
     // límites: que siempre quede algo dentro del área gris
     g.x = clamp(g.x, -ZONE.L * 100 - g.w + 4, 100 + ZONE.R * 100 - 4); g.y = clamp(g.y, -ZONE.T * 100 - g.h + 4, 100 + effB() * 100 - 4);
     // al salir de la columna de espera recupera sus dimensiones reales (si en la fila se veía reducido)
@@ -824,6 +868,7 @@ async function bootMod() {
   const endDrag = () => {
     if (!drag) return;
     const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
+    if (d.mode === 'rot') { if (d.rot !== null) write(d.scene, d.id, { rot: d.rot }); renderProps(); return; }
     if (!d.g) return;
     const it = items[d.id];
     if (!it) return;
@@ -1041,6 +1086,12 @@ async function bootMod() {
     h += `<div class="grid grid-cols-4 gap-2">${['x', 'y', 'w', 'h'].map(k =>
       field(`${k.toUpperCase()} %`, `<input data-f="${k}" type="number" step="0.5" class="input py-1 mt-0.5">`)).join('')}</div>`;
     if (t !== 'audio') h += field('Opacidad', '<input data-f="opacity" data-scale="100" type="range" min="0" max="100" class="w-full accent-fuchsia-500">');
+    if (t !== 'audio') h += `<div class="grid grid-cols-4 gap-2 items-end">
+        ${field('Rotación °', '<input data-f="rot" type="number" step="1" min="-180" max="180" class="input py-1 mt-0.5">')}
+        <button class="btn btn-xs h-8" data-pact="rot0" title="Quitar rotación">⟲ 0°</button>
+        <button class="btn btn-xs h-8" data-pact="flipx" title="Espejo horizontal">⇋ Espejo H</button>
+        <button class="btn btn-xs h-8" data-pact="flipy" title="Espejo vertical">⇵ Espejo V</button>
+      </div>`;
     if (t === 'image' || t === 'video') h += field('Ajuste', `<select data-f="fit" class="input py-1 mt-0.5">
         <option value="contain">Contener (sin recorte)</option><option value="cover">Cubrir (recorta)</option><option value="fill">Estirar</option></select>`);
     if (isMedia(t)) h += '<label class="chk text-xs text-zinc-300"><input type="checkbox" data-f="autoHide"> Ocultar automáticamente al terminar (si no hay bucle)</label>';
@@ -1119,6 +1170,7 @@ async function bootMod() {
   propsBox.addEventListener('click', e => {
     const act = e.target.closest('[data-pact]')?.dataset.pact; const it = sel && items[sel]; if (!act || !it) return;
     if (act === 'center') patch(sel, { x: round2(50 - it.w / 2), y: round2(50 - it.h / 2) });
+    if (act === 'rot0' || act === 'flipx' || act === 'flipy') ops[act](sel);
     if (act === 'full') patch(sel, { x: 0, y: 0, w: 100, h: 100 });
     if (act === 'dup') ops.dup(sel);
     if (act === 'towait') ops.out(sel);
