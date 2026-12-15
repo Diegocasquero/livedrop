@@ -253,6 +253,8 @@ class Stage {
       w.classList.toggle('hidden-wait', !it.visible && waiting);          // oculto en la espera: no se dibuja
       w.classList.toggle('off-canvas', it.visible && !inCanvas(it));
       w.classList.toggle('free', it.visible && !inCanvas(it) && !waiting); // en la zona libre
+      w.classList.toggle('is-wait', it.visible && waiting);
+      w.title = it.name || '';
       w.classList.toggle('selected', this.opts.selected?.() === n.id);
       n.label.textContent = it.name || it.type;
       if (n.chip) n.chip.textContent = `🔊 ${it.name || 'Audio'}`;
@@ -546,7 +548,7 @@ async function bootMod() {
     const old = zoom || z;
     const bx = (ws.scrollLeft + ax - r.left) / old, by = (ws.scrollTop + ay - r.top) / old;   // punto en "px de escena"
     zoom = clamp(z, 0.12, 2.5);
-    applyBoard();
+    applyBoard(); relayout();
     ws.scrollLeft = bx * zoom - (ax - r.left); ws.scrollTop = by * zoom - (ay - r.top);
     if (save) try { localStorage.setItem('livedrop-zoom', String(zoom)); } catch {}
   }
@@ -554,7 +556,7 @@ async function bootMod() {
   function fitView() {
     const ws = $('#workspace'), W = ws.clientWidth - 16, H = ws.clientHeight - 16;
     zoom = clamp(Math.min(W / (1920 * (ZONE.L + 1.04)), H / (1080 * 1.08)), 0.12, 2.5);
-    applyBoard();
+    applyBoard(); relayout();
     ws.scrollLeft = 0; ws.scrollTop = Math.max(0, ZONE.T * 1080 * zoom - 1080 * zoom * 0.04);
     try { localStorage.setItem('livedrop-zoom', String(zoom)); } catch {}
   }
@@ -586,9 +588,31 @@ async function bootMod() {
     }
     return { out, bottom: y + rowH };
   }
+  // Vista de iconos: casillas iguales de ~76 px en pantalla (sin importar el zoom); el tamaño real no cambia.
+  let waitView = 'icons'; try { waitView = localStorage.getItem('livedrop-waitView') || 'icons'; } catch {}
+  function packIcons(list) {
+    const z = zoom || 0.5, sw = 1920 * z, sh = 1080 * z, CELL = 76, GAP = 8;
+    const cw = CELL / sw * 100, ch = CELL / sh * 100, gx = GAP / sw * 100, gy = GAP / sh * 100;
+    const x0 = -ZONE.L * 100 + 1.5, maxW = ZONE.L * 100 - 3, y0 = -8 + 1.5;
+    const cols = Math.max(1, Math.floor((maxW + gx) / (cw + gx)));
+    const out = list.map(([id, sz], k) => {
+      const cx = x0 + (k % cols) * (cw + gx), cy = y0 + Math.floor(k / cols) * (ch + gy);
+      const f = Math.min(CELL / (sz.w * sw / 100), CELL / (sz.h * sh / 100));   // encaja en la casilla (en píxeles)
+      const w = sz.w * f, h = sz.h * f;
+      return [id, { x: round2(cx + (cw - w) / 2), y: round2(cy + (ch - h) / 2), w: round2(w), h: round2(h) }];
+    });
+    return { out, bottom: y0 + Math.ceil(list.length / cols) * (ch + gy) };
+  }
+  const pack = list => (waitView === 'icons' ? packIcons(list) : packWait(list));
+  function setWaitView(v) {
+    waitView = v; try { localStorage.setItem('livedrop-waitView', v); } catch {}
+    $('#workspace').classList.toggle('wait-icons', v === 'icons');
+    $$('[data-wview]').forEach(b => b.classList.toggle('active', b.dataset.wview === v));
+    relayout();
+  }
   const waitList = exceptId => Object.entries(items).filter(([id, i]) => id !== exceptId && i.visible && isWait(i)).sort((a, b) => woOf(a[1]) - woOf(b[1]));
   function computeLayout() {
-    const { out, bottom } = packWait(waitList().map(([id, i]) => [id, realSize(i)]));
+    const { out, bottom } = pack(waitList().map(([id, i]) => [id, realSize(i)]));
     layoutMap = new Map(out);
     if (Math.abs(bottom - waitBottom) > 0.5) { waitBottom = bottom; if (zoom) applyBoard(); }   // la espera puede pedir más alto
   }
@@ -605,7 +629,7 @@ async function bootMod() {
     let best = Infinity, k = 0;
     for (let i = 0; i <= others.length; i++) {
       const list = others.map(([oid, o]) => [oid, realSize(o)]); list.splice(i, 0, ['__me', me]);
-      const box = packWait(list).out.find(([oid]) => oid === '__me')[1];
+      const box = pack(list).out.find(([oid]) => oid === '__me')[1];
       const d = (box.x + box.w / 2 - cx) ** 2 + ((box.y + box.h / 2 - cy) * 9 / 16) ** 2;
       if (d < best) { best = d; k = i; }
     }
@@ -739,7 +763,7 @@ async function bootMod() {
     e.preventDefault();
     const lay = layoutMap.get(id), gm = lay || it;          // en espera: se agarra tal como se ve en la fila
     drag = {
-      scene: sc, el, id, wrap, h: e.target.dataset.h || null, px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
+      scene: sc, el, id, wrap, h: (lay && waitView === 'icons') ? null : (e.target.dataset.h || null), px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
       s: { x: gm.x, y: gm.y, w: gm.w, h: gm.h }, g: null, keep: it.type === 'image' || it.type === 'video',
       wasIn: inCanvas(gm), fromWait: !!lay
     };
@@ -814,6 +838,8 @@ async function bootMod() {
     write(d.scene, d.id, { ...d.g, wait: false, fw: null, fh: null }); relayout();   // zona libre: se queda donde lo soltaste
   };
   $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); relayout(); });
+  $$('[data-wview]').forEach(b => b.onclick = () => setWaitView(b.dataset.wview));
+  setWaitView(waitView);
   let savedZone = ZONE_SIZES.grande; try { savedZone = parseFloat(localStorage.getItem('livedrop-zoneL')) || ZONE_SIZES.grande; } catch {}
   applyZone(savedZone);
 

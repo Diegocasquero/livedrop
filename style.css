@@ -197,3 +197,10 @@ html.obs #toast-wrap { display: none; }
 /* Zona libre: fuera de la escena, se queda donde lo sueltas */
 .stage-preview .item.off-canvas.free { opacity: .85; }
 .stage-preview .item.off-canvas.free::after { content: "FUERA DE ESCENA"; background: #1e3a8a; }
+
+/* Zona de espera en modo iconos: miniaturas iguales, sin etiqueta ni esquinas de redimensionar */
+.wait-icons .stage-preview .item.is-wait { box-shadow: 0 0 0 1px #3f3f46; border-radius: 4px; background: rgba(255,255,255,.03); }
+.wait-icons .stage-preview .item.is-wait:hover { box-shadow: 0 0 0 2px #d946ef; }
+.wait-icons .stage-preview .item.is-wait::after { display: none; }
+.wait-icons .stage-preview .item.is-wait .handle { display: none !important; }
+.wait-icons .stage-preview .item.is-wait .media { border-radius: 4px; }
