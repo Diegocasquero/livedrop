@@ -249,8 +249,10 @@ class Stage {
       setGeom();
       w.style.opacity = String(it.opacity);
       w.classList.toggle('is-hidden', !it.visible);
-      w.classList.toggle('hidden-wait', !it.visible && !centerIn(it));   // oculto en la espera: no se dibuja
+      const waiting = this.opts.isWait ? this.opts.isWait(it) : !centerIn(it);
+      w.classList.toggle('hidden-wait', !it.visible && waiting);          // oculto en la espera: no se dibuja
       w.classList.toggle('off-canvas', it.visible && !inCanvas(it));
+      w.classList.toggle('free', it.visible && !inCanvas(it) && !waiting); // en la zona libre
       w.classList.toggle('selected', this.opts.selected?.() === n.id);
       n.label.textContent = it.name || it.type;
       if (n.chip) n.chip.textContent = `🔊 ${it.name || 'Audio'}`;
@@ -474,6 +476,7 @@ async function bootMod() {
     selected: () => (target === scene ? sel : null),
     forceMute: () => !monitor,
     layout: id => layoutMap.get(id),
+    isWait: it => isWait(it),
     onMediaError: id => target === scene && toast(`No se pudo cargar "${scenes[scene][id]?.name || id}". ¿La URL es directa y pública?`, 'error', 5000)
   });
   const S = { items: mkStage($('#mod-stage'), 'items') };
@@ -524,12 +527,13 @@ async function bootMod() {
   // L = ancho de la zona de espera (fracción del ancho de la escena). Lo cambian los botones o el borde arrastrable.
   /* Área de trabajo con scroll y zoom. La escena siempre es 1920×1080: el zoom solo cambia cómo la ves.
    * zoom = ancho en pantalla de la escena / 1920 (0.5 → la escena se ve de 960 px). */
-  let zoom = 0;
+  let zoom = 0, waitBottom = 0;
+  const effB = () => Math.max(ZONE.B, (waitBottom + 8) / 100 - 1);   // más alto si la espera lo necesita
   function applyBoard() {
     const sw = 1920 * zoom, sh = 1080 * zoom;
     const board = $('#board'), st = $('#mod-stage'), wz = $('.wait-zone');
     board.style.width = `${sw * (1 + ZONE.L + ZONE.R)}px`;
-    board.style.height = `${sh * (1 + ZONE.T + ZONE.B)}px`;
+    board.style.height = `${sh * (1 + ZONE.T + effB())}px`;
     Object.assign(st.style, { left: `${ZONE.L * sw}px`, top: `${ZONE.T * sh}px`, width: `${sw}px` });
     wz.style.width = `${(ZONE.L - 0.015) * sw}px`;
     $('#zoom-label').textContent = `${Math.round(zoom * 100)}%`;
@@ -561,50 +565,51 @@ async function bootMod() {
     if (save) try { localStorage.setItem('livedrop-zoneL', String(ZONE.L)); } catch {}
     if (zoom) applyBoard();
   }
-  // Cuadrícula de casillas 4:3 dentro de la zona de espera. n = cuántas deben caber (0 = tamaño cómodo).
-  function waitGrid(n = 0) {
-    const cols = ZONE.L >= 1 ? 4 : ZONE.L >= 0.6 ? 3 : 2;
-    const gx = 1.2, gy = gx * 16 / 9;                            // mismo hueco en píxeles en ambos ejes
-    const x0 = -ZONE.L * 100 + 1.5, zw = ZONE.L * 100 - 3;
-    // la cuadrícula ocupa la franja a la altura de la escena (un poco más), aunque el área de trabajo sea más alta
-    const y0 = -8 + 1.5, zh = 116 - 3;
-    const cw = (zw - gx * (cols - 1)) / cols;
-    let ch = cw * 4 / 3;                                         // casilla 4:3 en píxeles
-    const fitRows = Math.max(1, Math.floor((zh + gy) / (ch + gy)));
-    if (n > cols * fitRows) { const rows = Math.ceil(n / cols); ch = (zh - gy * (rows - 1)) / rows; }
-    const rows = Math.max(1, Math.floor((zh + gy) / (ch + gy)));
-    const cells = [];
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push({ x: x0 + c * (cw + gx), y: y0 + r * (ch + gy), w: cw, h: ch });
-    return cells;
-  }
-  const fitIn = (c, w, h) => { const k = Math.min(c.w / w, c.h / h); return { x: round2(c.x + (c.w - w * k) / 2), y: round2(c.y + (c.h - h * k) / 2), w: round2(w * k), h: round2(h * k) }; };
-  const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-  /* La zona de espera se dibuja en cuadrícula SOLO en esta pantalla (no se escribe en Firebase):
-   * así no hay "baile" aunque haya varias pestañas o mods con distintos tamaños de zona.
-   * En Firebase un elemento en espera solo guarda su orden (wo) y su tamaño real (fw/fh). */
+  /* La zona de espera se acomoda SOLO en esta pantalla (no se escribe en Firebase): así no hay "baile"
+   * aunque haya varias pestañas o mods. En Firebase un elemento en espera guarda wait=true, su orden (wo)
+   * y sus últimas dimensiones (fw/fh). */
   const PARK = { x: -400, y: 0 };                                  // posición "aparcada", fuera de todo
   const woOf = i => num(i.wo, num(i.createdAt, 0));
+  // ¿Está en la ZONA DE ESPERA? (wait=true; los antiguos sin "wait" que estaban fuera de la escena, también)
+  const isWait = i => i.wait === true || (i.wait == null && !centerIn(i));
+  const realSize = i => ({ w: num(i.fw, i.w), h: num(i.fh, i.h) });   // últimas dimensiones editadas
   let layoutMap = new Map();
+  // Acomoda la espera en filas (como texto), cada elemento con SU tamaño: nunca se enciman.
+  function packWait(list) {
+    const gx = 1.2, gy = gx * 16 / 9, x0 = -ZONE.L * 100 + 1.5, maxW = ZONE.L * 100 - 3;
+    let x = x0, y = -8 + 1.5, rowH = 0; const out = [];
+    for (const [id, sz] of list) {
+      const k = Math.min(1, maxW / sz.w), w = sz.w * k, h = sz.h * k;     // si es más ancho que la zona, se ve más chico
+      if (x > x0 + 0.01 && x + w > x0 + maxW + 0.01) { x = x0; y += rowH + gy; rowH = 0; }
+      out.push([id, { x: round2(x), y: round2(y), w: round2(w), h: round2(h) }]);
+      x += w + gx; rowH = Math.max(rowH, h);
+    }
+    return { out, bottom: y + rowH };
+  }
+  const waitList = exceptId => Object.entries(items).filter(([id, i]) => id !== exceptId && i.visible && isWait(i)).sort((a, b) => woOf(a[1]) - woOf(b[1]));
   function computeLayout() {
-    layoutMap = new Map();
-    const list = Object.entries(items).filter(([, i]) => i.visible && !centerIn(i)).sort((a, b) => woOf(a[1]) - woOf(b[1]));
-    if (!list.length) return;
-    const cells = waitGrid(list.length);
-    list.forEach(([id, it], k) => layoutMap.set(id, fitIn(cells[k % cells.length], it.fw || it.w, it.fh || it.h)));
+    const { out, bottom } = packWait(waitList().map(([id, i]) => [id, realSize(i)]));
+    layoutMap = new Map(out);
+    if (Math.abs(bottom - waitBottom) > 0.5) { waitBottom = bottom; if (zoom) applyBoard(); }   // la espera puede pedir más alto
   }
   const relayout = () => { computeLayout(); S.items.render(scenes.items); };
   const maxWo = () => Math.max(0, ...Object.values(items).map(woOf));
-  // Datos para mandar algo a la espera (al final de la cola, o en la posición wo indicada)
+  // Datos para mandar algo a la espera con su tamaño (al final de la cola, o en la posición wo indicada)
   function waitSpot(w, h, wo) {
-    return { ...PARK, w: round2(w), h: round2(h), fw: round2(w), fh: round2(h), wo: wo ?? Math.max(now(), maxWo() + 1) };
+    return { ...PARK, w: round2(w), h: round2(h), fw: round2(w), fh: round2(h), wait: true, wo: wo ?? Math.max(now(), maxWo() + 1) };
   }
-  // Orden (wo) según dónde se soltó dentro de la zona de espera
+  // Orden (wo) según dónde se soltó dentro de la espera: prueba cada hueco y elige el más cercano
   function woAtDrop(id, g) {
-    const others = Object.entries(items).filter(([oid, i]) => oid !== id && i.visible && !centerIn(i)).map(([, i]) => i).sort((a, b) => woOf(a) - woOf(b));
-    const cells = waitGrid(others.length + 1), cx = g.x + g.w / 2, cy = g.y + g.h / 2;
-    let k = 0, best = Infinity;
-    cells.slice(0, others.length + 1).forEach((c, i) => { const d = (c.x + c.w / 2 - cx) ** 2 + ((c.y + c.h / 2 - cy) * 9 / 16) ** 2; if (d < best) { best = d; k = i; } });
-    const prev = others[k - 1], next = others[k];
+    const others = waitList(id), me = items[id] ? realSize(items[id]) : { w: g.w, h: g.h };
+    const cx = g.x + g.w / 2, cy = g.y + g.h / 2;
+    let best = Infinity, k = 0;
+    for (let i = 0; i <= others.length; i++) {
+      const list = others.map(([oid, o]) => [oid, realSize(o)]); list.splice(i, 0, ['__me', me]);
+      const box = packWait(list).out.find(([oid]) => oid === '__me')[1];
+      const d = (box.x + box.w / 2 - cx) ** 2 + ((box.y + box.h / 2 - cy) * 9 / 16) ** 2;
+      if (d < best) { best = d; k = i; }
+    }
+    const prev = others[k - 1]?.[1], next = others[k]?.[1];
     return prev && next ? (woOf(prev) + woOf(next)) / 2 : prev ? woOf(prev) + 1 : next ? woOf(next) - 1 : now();
   }
 
@@ -641,7 +646,7 @@ async function bootMod() {
     },
     loop(id) { const it = items[id]; patch(id, { loop: !it.loop, offset: mediaTime(it, cur().duration(id)), startAt: now() }); },
     mute(id) { patch(id, { muted: !items[id].muted }); },
-    out(id) {                                   // sacar de escena → zona de espera
+    out(id) {                                   // regresar a la zona de espera con sus últimas dimensiones
       const it = items[id]; if (!it) return;
       patch(id, { ...waitSpot(it.w, it.h), playing: false, offset: 0 });   // su tamaño en escena es su tamaño real
     },
@@ -732,9 +737,9 @@ async function bootMod() {
     const id = wrap.dataset.id, it = items[id]; if (!it) return;
     if (sel !== id) select(id);
     e.preventDefault();
-    const lay = layoutMap.get(id), gm = lay || it;          // en espera: se agarra la miniatura que se ve
+    const lay = layoutMap.get(id), gm = lay || it;          // en espera: se agarra tal como se ve en la fila
     drag = {
-      scene: sc, el, id, wrap, h: lay ? null : (e.target.dataset.h || null), px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
+      scene: sc, el, id, wrap, h: e.target.dataset.h || null, px: e.clientX, py: e.clientY, rect: el.getBoundingClientRect(),
       s: { x: gm.x, y: gm.y, w: gm.w, h: gm.h }, g: null, keep: it.type === 'image' || it.type === 'video',
       wasIn: inCanvas(gm), fromWait: !!lay
     };
@@ -766,24 +771,26 @@ async function bootMod() {
     if (!drag.h) { g = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy }; if (e.altKey) clearGuides(); else snapMove(g, drag.rect, drag.el); }
     else g = resizeGeom(drag.s, drag.h, dx, dy, drag.keep !== e.shiftKey);
     // límites: que siempre quede algo dentro del área gris
-    g.x = clamp(g.x, -ZONE.L * 100 - g.w + 4, 100 + ZONE.R * 100 - 4); g.y = clamp(g.y, -ZONE.T * 100 - g.h + 4, 100 + ZONE.B * 100 - 4);
+    g.x = clamp(g.x, -ZONE.L * 100 - g.w + 4, 100 + ZONE.R * 100 - 4); g.y = clamp(g.y, -ZONE.T * 100 - g.h + 4, 100 + effB() * 100 - 4);
+    // al salir de la columna de espera recupera sus dimensiones reales (si en la fila se veía reducido)
+    if (drag.fromWait && !drag.h && !drag.restored && g.x + g.w / 2 > -1.5) {
+      drag.restored = true;
+      const it0 = items[drag.id], R = it0 && realSize(it0);
+      if (R && R.w > g.w * 1.05) {
+        const px = drag.s.x + dx + (drag.px0 ?? 0), py = drag.s.y + dy + (drag.py0 ?? 0);
+        const rx = (px - g.x) / g.w, ry = (py - g.y) / g.h;
+        const ng = { x: px - rx * R.w, y: py - ry * R.h, w: R.w, h: R.h };
+        drag.s = { x: ng.x - dx, y: ng.y - dy, w: ng.w, h: ng.h };
+        drag.px0 = rx * R.w; drag.py0 = ry * R.h;
+        for (const k in ng) g[k] = round2(ng[k]);
+      }
+    }
     for (const k in g) g[k] = round2(g[k]);
     drag.g = g;
     const nowIn = inCanvas(g), crossed = nowIn !== drag.wasIn;
     if (crossed) {                               // cruzó el borde de la escena
       drag.wasIn = nowIn;
       const it = items[drag.id];
-      // al entrar, recupera su tamaño real (en la espera está en miniatura), manteniendo el punto agarrado
-      const FW = it?.fw || it?.w, FH = it?.fh || it?.h;
-      if (nowIn && !drag.h && FW && FW > g.w * 1.05) {
-        const px = drag.s.x + dx + (drag.px0 ?? 0), py = drag.s.y + dy + (drag.py0 ?? 0);
-        const rx = (px - g.x) / g.w, ry = (py - g.y) / g.h;
-        const ng = { x: px - rx * FW, y: py - ry * FH, w: FW, h: FH };
-        drag.s = { x: ng.x - dx, y: ng.y - dy, w: ng.w, h: ng.h };
-        drag.px0 = rx * FW; drag.py0 = ry * FH;
-        for (const k in ng) g[k] = round2(ng[k]);
-        drag.g = g;
-      }
       if (it && isMedia(it.type)) write(drag.scene, drag.id, nowIn ? { playing: true, offset: 0, startAt: now() } : { playing: false, offset: 0 });
       drag.el.classList.toggle('drop-hint', nowIn);
     }
@@ -795,11 +802,16 @@ async function bootMod() {
     const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
     if (!d.g) return;
     const it = items[d.id];
-    if (centerIn(d.g)) { write(d.scene, d.id, d.g); return; }            // quedó en la escena
-    // quedó en la zona de espera: se guarda su orden y su tamaño real (si venía de la escena, ese es su tamaño)
-    const fw = d.fromWait ? (it?.fw || d.g.w) : d.s.w, fh = d.fromWait ? (it?.fh || d.g.h) : d.s.h;
-    write(d.scene, d.id, { ...waitSpot(fw, fh, woAtDrop(d.id, d.g)) });
-    relayout();
+    if (!it) return;
+    if (d.h && d.fromWait) {                                              // redimensionado dentro de la espera
+      write(d.scene, d.id, { w: d.g.w, h: d.g.h, fw: d.g.w, fh: d.g.h, wait: true }); relayout(); return;
+    }
+    if (centerIn(d.g)) { write(d.scene, d.id, { ...d.g, wait: false }); relayout(); return; }   // en la escena
+    if (d.g.x + d.g.w / 2 < -1.5) {                                       // soltado en la zona de espera
+      const sz = d.fromWait ? realSize(it) : { w: d.g.w, h: d.g.h };
+      write(d.scene, d.id, waitSpot(sz.w, sz.h, woAtDrop(d.id, d.g))); relayout(); return;
+    }
+    write(d.scene, d.id, { ...d.g, wait: false, fw: null, fh: null }); relayout();   // zona libre: se queda donde lo soltaste
   };
   $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); relayout(); });
   let savedZone = ZONE_SIZES.grande; try { savedZone = parseFloat(localStorage.getItem('livedrop-zoneL')) || ZONE_SIZES.grande; } catch {}
@@ -903,7 +915,7 @@ async function bootMod() {
     <div class="flex items-center gap-1.5">
       <span class="type-badge"></span>
       <span class="layer-name flex-1 truncate font-medium"></span>
-      <button class="ib" data-act="out" title="Sacar de la escena a la zona de espera">↩️</button>
+      <button class="ib" data-act="out" title="Regresar a la zona de espera (con su tamaño actual)">↩️</button>
       <button class="ib" data-act="visible" title="Mostrar / Ocultar (H)"></button>
       <button class="ib" data-act="front" title="Traer al frente">⏫</button>
       <button class="ib" data-act="back" title="Enviar atrás">⏬</button>
@@ -931,9 +943,9 @@ async function bootMod() {
     $('.layer-name', row).textContent = it.name || '(sin nombre)';
     const vis = $('[data-act=visible]', row);
     vis.textContent = it.visible ? '👁️' : '🚫'; vis.className = 'ib ' + (it.visible ? 'on' : 'bad');
-    $('[data-act=out]', row).hidden = !inCanvas(it);
+    $('[data-act=out]', row).hidden = isWait(it);
     $('.layer-name', row).title = inCanvas(it) ? 'En escena (el streamer lo ve)' : 'En zona de espera (el streamer NO lo ve)';
-    row.classList.toggle('waiting', !inCanvas(it));
+    row.classList.toggle('waiting', isWait(it));
     const mc = $('.media-ctrl', row); mc.hidden = !isMedia(it.type);
     if (!isMedia(it.type)) return;
     const d = cur().duration(id);
@@ -956,8 +968,8 @@ async function bootMod() {
     const current = [...layersEl.children].map(r => r.dataset.id);
     if (current.join() !== sorted.map(s => s[0]).join()) sorted.forEach(([id]) => layersEl.append(rows.get(id)));
     $('#layers-empty').hidden = sorted.length > 0;
-    const onS = sorted.filter(([, i]) => inCanvas(i)).length;
-    $('#layer-count').textContent = sorted.length ? `${onS} en escena · ${sorted.length - onS} en espera` : '';
+    const onS = sorted.filter(([, i]) => inCanvas(i)).length, onW = sorted.filter(([, i]) => isWait(i)).length;
+    $('#layer-count').textContent = sorted.length ? `${onS} en escena · ${onW} en espera · ${sorted.length - onS - onW} libres` : '';
   }
   layersEl.addEventListener('click', e => {
     const row = e.target.closest('.layer'); if (!row) return;
@@ -1034,6 +1046,7 @@ async function bootMod() {
       <button class="btn btn-xs" data-pact="full">⛶ Pantalla completa</button>
       ${t === 'image' || t === 'video' ? '<button class="btn btn-xs" data-pact="ratio">↔ Proporción original</button>' : ''}
       <button class="btn btn-xs" data-pact="dup">⧉ Duplicar</button>
+      <button class="btn btn-xs" data-pact="towait">↩️ A la zona de espera</button>
     </div>
     <p class="src-info text-[11px] text-zinc-500 break-all"></p>`;
     return h;
@@ -1046,9 +1059,12 @@ async function bootMod() {
     }
     const key = `${target}:${sel}:${it.type}`;
     if (propsFor !== key) { propsBox.innerHTML = propsHTML(it); propsFor = key; }
+    const lay = layoutMap.get(sel);
     $$('[data-f]', propsBox).forEach(el => {
+      const f = el.dataset.f;
+      if (['x', 'y'].includes(f)) el.disabled = !!lay;              // en la espera la posición es automática
       if (el === document.activeElement) return;
-      const v = it[el.dataset.f];
+      const v = lay && ['x', 'y', 'w', 'h'].includes(f) ? round2(lay[f]) : it[f];
       if (el.type === 'checkbox') el.checked = !!v;
       else if (el.dataset.scale) el.value = Math.round((v ?? 0) * +el.dataset.scale);
       else el.value = v ?? (el.type === 'color' ? '#000000' : '');
@@ -1064,6 +1080,11 @@ async function bootMod() {
     if (el.type === 'checkbox') v = el.checked;
     else if (el.type === 'number' || el.type === 'range') { v = parseFloat(el.value); if (!isFinite(v)) return; if (el.dataset.scale) v /= +el.dataset.scale; }
     else v = el.value;
+    if (isWait(items[sel]) && ['x', 'y', 'w', 'h'].includes(f)) {     // en la espera: solo cuenta el tamaño
+      if (f === 'x' || f === 'y' || v < 1) return;
+      record(target, `prop:${target}:${sel}:${f}`);
+      return write(target, sel, { [f]: round2(v), [f === 'w' ? 'fw' : 'fh']: round2(v) });
+    }
     if (pendId && (pendId !== sel || pendScene !== target)) flushProps();
     record(target, `prop:${target}:${sel}:${f}`);
     pendId = sel; pendScene = target; (pend ||= {})[f] = v;
@@ -1074,6 +1095,7 @@ async function bootMod() {
     if (act === 'center') patch(sel, { x: round2(50 - it.w / 2), y: round2(50 - it.h / 2) });
     if (act === 'full') patch(sel, { x: 0, y: 0, w: 100, h: 100 });
     if (act === 'dup') ops.dup(sel);
+    if (act === 'towait') ops.out(sel);
     if (act === 'ratio') {
       const m = cur().nodes.get(sel)?.media;
       const nw = m?.videoWidth || m?.naturalWidth, nh = m?.videoHeight || m?.naturalHeight;
@@ -1178,13 +1200,13 @@ async function bootMod() {
       try {
         const localUrl = file ? URL.createObjectURL(file) : url;
         const ratio = await probeRatio(type, localUrl);
-        let w = type === 'video' ? 45 : type === 'audio' ? 16 : 30, h = type === 'audio' ? 7 : 30;
+        let w = type === 'video' ? 32 : type === 'audio' ? 16 : 24, h = type === 'audio' ? 7 : 24;
         if (ratio) { h = w * (16 / 9) / ratio; if (h > 80) { h = 80; w = h * ratio * 9 / 16; } }
         const pos = direct ? { x: type === 'audio' ? 2 : 50 - w / 2, y: type === 'audio' ? 2 : 50 - h / 2, w, h } : waitSpot(w, h);
         Object.assign(item, {
           name: item.name || (file ? file.name : decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || type)).slice(0, 60),
           x: round2(pos.x), y: round2(pos.y), w: round2(pos.w), h: round2(pos.h), fit: 'contain',
-          ...(pos.fw ? { fw: pos.fw, fh: pos.fh, wo: pos.wo } : {})
+          ...(pos.wait ? { fw: pos.fw, fh: pos.fh, wo: pos.wo, wait: true } : { wait: false })
         });
         if (isMedia(type)) Object.assign(item, {
           muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked,
