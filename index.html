@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Comic+Neue:wght@700&family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 
@@ -104,10 +104,22 @@
             </div>
           </div>
           <div id="workspace" class="workspace">
-            <div class="wait-zone">ZONA DE ESPERA<br><span>el streamer no ve esto · arrastra a la escena →</span></div>
-            <div id="mod-stage" class="stage stage-preview bg-checker"></div>
+            <div id="board" class="board">
+              <div class="wait-zone">ZONA DE ESPERA<br><span>el streamer no ve esto · arrastra a la escena →</span></div>
+              <div id="mod-stage" class="stage stage-preview bg-checker"></div>
+            </div>
           </div>
-          <div id="ws-resize" class="ws-resize" title="Arrastra hacia abajo para agrandar la escena (o hacia arriba para agrandar la zona de espera)"><span></span></div>
+          <div class="flex items-center gap-2 mt-1">
+            <div class="zoom-bar">
+              <button id="zoom-out" class="btn btn-xs" title="Alejar">−</button>
+              <span id="zoom-label" class="text-xs text-zinc-400 w-10 text-center tabular-nums">50%</span>
+              <button id="zoom-in" class="btn btn-xs" title="Acercar">+</button>
+              <button id="zoom-fit" class="btn btn-xs" title="Ver zona de espera y escena completas">Ajustar</button>
+              <button id="zoom-100" class="btn btn-xs" title="Escena a 960 px de ancho">50%</button>
+            </div>
+            <div id="ws-resize" class="ws-resize flex-1" title="Arrastra para hacer más alta o más baja el área de trabajo"><span></span></div>
+            <span class="text-[11px] text-zinc-500 hidden md:inline">Ctrl + rueda = zoom · rueda = scroll · arrastra el fondo para moverte</span>
+          </div>
           <label class="chk mt-3 text-xs text-zinc-300">
             <input type="checkbox" id="fx-fade" checked> ✨ Aparecer / ocultar con fundido en OBS (sin cortes bruscos)
           </label>
@@ -189,6 +201,6 @@
   </div>
 
   <div id="toast-wrap"></div>
-  <script type="module" src="app.js?v=14"></script>
+  <script type="module" src="app.js?v=15"></script>
 </body>
 </html>

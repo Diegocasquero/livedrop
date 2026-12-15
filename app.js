@@ -42,7 +42,7 @@ const inCanvas = it => it.x < 100 && it.x + it.w > 0 && it.y < 100 && it.y + it.
 const centerIn = it => { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; return cx >= 0 && cx <= 100 && cy >= 0 && cy <= 100; };
 // Márgenes del área gris alrededor de la escena, en fracciones del tamaño de la escena.
 // L = zona de espera a la izquierda (se puede agrandar desde el panel).
-const ZONE = { L: 0.7, R: 0.14, T: 0.12, B: 0.12 };   // R/T/B: margen gris a la derecha, arriba y abajo de la escena
+const ZONE = { L: 0.7, R: 0.6, T: 0.45, B: 0.45 };   // R/T/B: área de trabajo a la derecha, arriba y abajo de la escena
 const ZONE_SIZES = { normal: 0.4, grande: 0.7, enorme: 1.1 };
 const ICON = { video: '🎬', image: '🖼️', audio: '🔊', text: '🔤' };
 const FONTS = {
@@ -522,23 +522,52 @@ async function bootMod() {
   /* ---------- zona de espera: tamaño + cuadrícula ---------- */
   // Todo se mide en % de la escena (x: 0–100 = ancho de la escena, y: 0–100 = alto). La espera está en x < 0.
   // L = ancho de la zona de espera (fracción del ancho de la escena). Lo cambian los botones o el borde arrastrable.
+  /* Área de trabajo con scroll y zoom. La escena siempre es 1920×1080: el zoom solo cambia cómo la ves.
+   * zoom = ancho en pantalla de la escena / 1920 (0.5 → la escena se ve de 960 px). */
+  let zoom = 0;
+  function applyBoard() {
+    const sw = 1920 * zoom, sh = 1080 * zoom;
+    const board = $('#board'), st = $('#mod-stage'), wz = $('.wait-zone');
+    board.style.width = `${sw * (1 + ZONE.L + ZONE.R)}px`;
+    board.style.height = `${sh * (1 + ZONE.T + ZONE.B)}px`;
+    Object.assign(st.style, { left: `${ZONE.L * sw}px`, top: `${ZONE.T * sh}px`, width: `${sw}px` });
+    wz.style.width = `${(ZONE.L - 0.015) * sw}px`;
+    $('#zoom-label').textContent = `${Math.round(zoom * 100)}%`;
+    S.items.rescale();
+  }
+  // Cambia el zoom manteniendo fijo el punto (cx, cy) de la pantalla (por defecto, el centro de la vista)
+  function setZoom(z, cx, cy, save = true) {
+    const ws = $('#workspace'), r = ws.getBoundingClientRect();
+    const ax = cx ?? r.left + r.width / 2, ay = cy ?? r.top + r.height / 2;
+    const old = zoom || z;
+    const bx = (ws.scrollLeft + ax - r.left) / old, by = (ws.scrollTop + ay - r.top) / old;   // punto en "px de escena"
+    zoom = clamp(z, 0.12, 2.5);
+    applyBoard();
+    ws.scrollLeft = bx * zoom - (ax - r.left); ws.scrollTop = by * zoom - (ay - r.top);
+    if (save) try { localStorage.setItem('livedrop-zoom', String(zoom)); } catch {}
+  }
+  // Ajustar: que se vean la zona de espera y la escena completas
+  function fitView() {
+    const ws = $('#workspace'), W = ws.clientWidth - 16, H = ws.clientHeight - 16;
+    zoom = clamp(Math.min(W / (1920 * (ZONE.L + 1.04)), H / (1080 * 1.08)), 0.12, 2.5);
+    applyBoard();
+    ws.scrollLeft = 0; ws.scrollTop = Math.max(0, ZONE.T * 1080 * zoom - 1080 * zoom * 0.04);
+    try { localStorage.setItem('livedrop-zoom', String(zoom)); } catch {}
+  }
+  // L = ancho de la zona de espera (fracción del ancho de la escena)
   function applyZone(size, save = true) {
     ZONE.L = typeof size === 'number' ? clamp(size, 0.2, 1.8) : (ZONE_SIZES[size] || ZONE_SIZES.grande);
-    const fw = 1 + ZONE.L + ZONE.R, fh = 1 + ZONE.T + ZONE.B;
-    const ws = $('#workspace'), st = $('#mod-stage'), wz = $('.wait-zone');
-    ws.style.aspectRatio = `${fw * 16} / ${fh * 9}`;
-    Object.assign(st.style, { left: `${ZONE.L / fw * 100}%`, top: `${ZONE.T / fh * 100}%`, width: `${100 / fw}%` });
-    wz.style.width = `${(ZONE.L - 0.015) / fw * 100}%`;
     $$('[data-zone]').forEach(b => b.classList.toggle('active', Math.abs(ZONE_SIZES[b.dataset.zone] - ZONE.L) < 0.02));
     if (save) try { localStorage.setItem('livedrop-zoneL', String(ZONE.L)); } catch {}
-    S.items.rescale();
+    if (zoom) applyBoard();
   }
   // Cuadrícula de casillas 4:3 dentro de la zona de espera. n = cuántas deben caber (0 = tamaño cómodo).
   function waitGrid(n = 0) {
     const cols = ZONE.L >= 1 ? 4 : ZONE.L >= 0.6 ? 3 : 2;
     const gx = 1.2, gy = gx * 16 / 9;                            // mismo hueco en píxeles en ambos ejes
     const x0 = -ZONE.L * 100 + 1.5, zw = ZONE.L * 100 - 3;
-    const y0 = -ZONE.T * 100 + 1.5, zh = (1 + ZONE.T + ZONE.B) * 100 - 3;
+    // la cuadrícula ocupa la franja a la altura de la escena (un poco más), aunque el área de trabajo sea más alta
+    const y0 = -8 + 1.5, zh = 116 - 3;
     const cw = (zw - gx * (cols - 1)) / cols;
     let ch = cw * 4 / 3;                                         // casilla 4:3 en píxeles
     const fitRows = Math.max(1, Math.floor((zh + gy) / (ch + gy)));
@@ -712,12 +741,25 @@ async function bootMod() {
     const r0 = drag.rect;                        // punto agarrado, en % de la escena, relativo a la esquina del elemento
     drag.px0 = (e.clientX - r0.left) / r0.width * 100 - gm.x;
     drag.py0 = (e.clientY - r0.top) / r0.height * 100 - gm.y;
+    drag.sx = (e.clientX - r0.left) / r0.width * 100; drag.sy = (e.clientY - r0.top) / r0.height * 100;   // puntero al empezar (en % de escena)
     try { wrap.setPointerCapture(e.pointerId); } catch {}
   });
-  window.addEventListener('pointermove', e => {
+  // Auto-scroll al arrastrar cerca de los bordes del área de trabajo
+  let lastPtr = null, autoT = 0;
+  const autoScroll = () => {
+    autoT = 0; if (!drag || !lastPtr) return;
+    const r = wsEl.getBoundingClientRect(), m = 36, sp = 14;
+    let vx = 0, vy = 0;
+    if (lastPtr.clientX < r.left + m) vx = -sp; else if (lastPtr.clientX > r.right - m) vx = sp;
+    if (lastPtr.clientY < r.top + m) vy = -sp; else if (lastPtr.clientY > r.bottom - m) vy = sp;
+    if (vx || vy) { wsEl.scrollLeft += vx; wsEl.scrollTop += vy; onDragMove(lastPtr); autoT = requestAnimationFrame(autoScroll); }
+  };
+  window.addEventListener('pointermove', e => { if (!drag) return; lastPtr = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, shiftKey: e.shiftKey }; onDragMove(lastPtr); if (!autoT) autoT = requestAnimationFrame(autoScroll); });
+  function onDragMove(e) {
     if (!drag) return;
-    const dx = (e.clientX - drag.px) / drag.rect.width * 100;
-    const dy = (e.clientY - drag.py) / drag.rect.height * 100;
+    drag.rect = drag.el.getBoundingClientRect();           // la escena pudo moverse por el scroll
+    const dx = (e.clientX - drag.rect.left) / drag.rect.width * 100 - drag.sx;
+    const dy = (e.clientY - drag.rect.top) / drag.rect.height * 100 - drag.sy;
     if (!drag.g && Math.abs(dx) + Math.abs(dy) < 0.2) return;
     if (!drag.g) record(drag.scene);                       // un paso de historial por arrastre
     let g;
@@ -747,7 +789,7 @@ async function bootMod() {
     }
     Object.assign(drag.wrap.style, { left: g.x + '%', top: g.y + '%', width: g.w + '%', height: g.h + '%' });
     if (nowIn || crossed) sendGeom(drag.scene, drag.id, g);   // en la espera no hace falta avisar a nadie
-  });
+  }
   const endDrag = () => {
     if (!drag) return;
     const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
@@ -764,21 +806,48 @@ async function bootMod() {
   applyZone(savedZone);
 
   /* ---- panel redimensionable con el mouse ---- */
-  // 1) Borde inferior del lienzo: arrastrar abajo = escena más grande (espera más angosta); arriba = al revés.
+  // 1) Barrita inferior: cambia la ALTURA de la ventana del área de trabajo (no la escena).
+  const wsEl = $('#workspace');
+  let wsH = 560; try { wsH = parseInt(localStorage.getItem('livedrop-wsH')) || Math.round(window.innerHeight * 0.62); } catch {}
+  wsEl.style.height = `${wsH}px`;
   $('#ws-resize').addEventListener('pointerdown', e => {
     e.preventDefault();
-    const ws = $('#workspace'), W = ws.clientWidth, H0 = ws.clientHeight, y0 = e.clientY;
+    const H0 = wsEl.clientHeight, y0 = e.clientY;
     const h = e.currentTarget; h.setPointerCapture(e.pointerId); h.classList.add('active');
-    const move = ev => {
-      const H = Math.max(120, H0 + ev.clientY - y0);
-      const sw = H * 16 / 9 / (1 + ZONE.T + ZONE.B);              // ancho de la escena para esa altura
-      applyZone(W / sw - 1 - ZONE.R, false); relayout();
-    };
+    const move = ev => { wsH = Math.max(200, H0 + ev.clientY - y0); wsEl.style.height = `${wsH}px`; };
     const up = () => {
       h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.classList.remove('active');
-      applyZone(ZONE.L); relayout();
+      try { localStorage.setItem('livedrop-wsH', String(wsH)); } catch {}
     };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+  });
+  // Zoom: botones, Ctrl + rueda del mouse (hacia donde apunta el cursor)
+  $('#zoom-in').onclick = () => setZoom(zoom * 1.2);
+  $('#zoom-out').onclick = () => setZoom(zoom / 1.2);
+  $('#zoom-fit').onclick = () => fitView();
+  $('#zoom-100').onclick = () => setZoom(0.5);
+  wsEl.addEventListener('wheel', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;                 // rueda normal = scroll vertical, Shift + rueda = horizontal
+    e.preventDefault();
+    setZoom(zoom * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+  }, { passive: false });
+  // Arrastrar el fondo (o con el botón del medio) = desplazarse por el área de trabajo
+  wsEl.addEventListener('pointerdown', e => {
+    const onEmpty = e.target === wsEl || e.target.id === 'board' || e.target.classList.contains('wait-zone') || (e.target.id === 'mod-stage' && e.button === 1);
+    if (!(onEmpty || e.button === 1) || drag) return;
+    if (e.button === 0 && onEmpty) select(null);
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY, sl = wsEl.scrollLeft, stp = wsEl.scrollTop;
+    wsEl.setPointerCapture(e.pointerId); wsEl.classList.add('panning');
+    const move = ev => { wsEl.scrollLeft = sl - (ev.clientX - x0); wsEl.scrollTop = stp - (ev.clientY - y0); };
+    const up = () => { wsEl.removeEventListener('pointermove', move); wsEl.removeEventListener('pointerup', up); wsEl.classList.remove('panning'); };
+    wsEl.addEventListener('pointermove', move); wsEl.addEventListener('pointerup', up);
+  });
+  let savedZoom = 0; try { savedZoom = parseFloat(localStorage.getItem('livedrop-zoom')) || 0; } catch {}
+  requestAnimationFrame(() => {
+    if (!savedZoom) return fitView();
+    zoom = savedZoom; applyBoard();
+    wsEl.scrollLeft = 0; wsEl.scrollTop = Math.max(0, (ZONE.T - 0.1) * 1080 * zoom);      // empieza mostrando espera + escena
   });
   // 2) Divisor entre la escena y Capas: arrastrar = Capas más ancha/angosta; doble clic o ◀▶ = contraer/expandir.
   const mainEl = $('#mod-main'), split = $('#side-split');
@@ -808,7 +877,6 @@ async function bootMod() {
     const up = () => { split.removeEventListener('pointermove', move); split.removeEventListener('pointerup', up); split.classList.remove('active'); };
     split.addEventListener('pointermove', move); split.addEventListener('pointerup', up);
   });
-  $('#workspace').addEventListener('pointerdown', e => { if (e.target.id === 'workspace' || e.target.classList.contains('wait-zone')) select(null); });
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
 

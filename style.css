@@ -82,12 +82,19 @@ html.obs ::-webkit-scrollbar { display: none; }
 
 /* ---------- Lienzo estilo OBS: escena + zona de espera ---------- */
 .workspace {
-  position: relative; width: 100%; aspect-ratio: 27.2 / 10.08; overflow: hidden; border-radius: 10px;
-  background: #0e0e12; background-image: radial-gradient(#1f1f26 1px, transparent 1px); background-size: 16px 16px;
-  touch-action: none; user-select: none;
+  position: relative; width: 100%; height: 560px; overflow: auto; border-radius: 10px;
+  background: #0e0e12; touch-action: none; user-select: none; overscroll-behavior: contain;
 }
-/* posición y tamaño de la escena los calcula app.js según el tamaño de la zona de espera */
-.workspace .stage-preview { position: absolute; aspect-ratio: 16 / 9; overflow: visible; border-radius: 0; outline: 2px solid #ef4444; z-index: 1; }
+.workspace.panning { cursor: grabbing; }
+.board {
+  position: relative; background-image: radial-gradient(#1f1f26 1px, transparent 1px); background-size: 16px 16px; cursor: grab;
+}
+/* posición y tamaño de la escena (en px) los calcula app.js según el zoom y la zona de espera */
+.workspace .stage-preview { position: absolute; aspect-ratio: 16 / 9; overflow: visible; border-radius: 0; outline: 2px solid #ef4444; z-index: 1; cursor: default; }
+.workspace::-webkit-scrollbar { width: 12px; height: 12px; }
+.workspace::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; border: 3px solid #0e0e12; }
+.workspace::-webkit-scrollbar-corner { background: #0e0e12; }
+.zoom-bar { display: flex; align-items: center; gap: 4px; }
 .workspace .stage-preview.drop-hint { outline: 3px solid #22c55e; }
 .wait-zone {
   position: absolute; left: 0; top: 0; bottom: 0; width: calc(30% / 1.4); display: flex; flex-direction: column;
