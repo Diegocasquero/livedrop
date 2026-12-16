@@ -33,7 +33,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio';
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
@@ -555,13 +555,20 @@ async function bootMod() {
   /* Área de trabajo con scroll y zoom. La escena siempre es 1920×1080: el zoom solo cambia cómo la ves.
    * zoom = ancho en pantalla de la escena / 1920 (0.5 → la escena se ve de 960 px). */
   let zoom = 0, waitBottom = 0;
+  // Posición de la escena dentro del área de trabajo (solo vista: la escena sigue siendo 1920×1080).
+  // off = desplazamiento desde su lugar por defecto, en anchos/altos de escena.
+  const off = { x: 0, y: 0 }; let scenePinned = false;
+  try { const o = JSON.parse(localStorage.getItem('livedrop-sceneOff') || '{}'); off.x = num(o.x, 0); off.y = num(o.y, 0); scenePinned = localStorage.getItem('livedrop-scenePin') === '1'; } catch {}
+  const SX = () => ZONE.L + ZONE.G + off.x;                        // borde izq. de la escena (en anchos de escena desde el borde del área)
+  const SY = () => ZONE.T + off.y;                                 // borde sup. de la escena (en altos de escena)
   const effB = () => Math.max(ZONE.B, (waitBottom + 8) / 100 - 1);   // más alto si la espera lo necesita
   function applyBoard() {
     const sw = 1920 * zoom, sh = 1080 * zoom;
     const board = $('#board'), st = $('#mod-stage'), wz = $('.wait-zone');
-    board.style.width = `${sw * (1 + ZONE.L + ZONE.G + ZONE.R)}px`;
-    board.style.height = `${sh * (1 + ZONE.T + effB())}px`;
-    Object.assign(st.style, { left: `${(ZONE.L + ZONE.G) * sw}px`, top: `${ZONE.T * sh}px`, width: `${sw}px` });
+    board.style.width = `${sw * (SX() + 1 + ZONE.R)}px`;
+    board.style.height = `${sh * (SY() + 1 + effB())}px`;
+    Object.assign(st.style, { left: `${SX() * sw}px`, top: `${SY() * sh}px`, width: `${sw}px` });
+    Object.assign($('#scene-tab').style, { left: `${SX() * sw}px`, top: `${SY() * sh}px` });
     wz.style.width = `${(ZONE.L - 0.015) * sw}px`;
     $('#wait-split').style.left = `${(ZONE.L - 0.015) * sw - 6}px`;   // línea divisoria arrastrable
     $('#zoom-label').textContent = `${Math.round(zoom * 100)}%`;
@@ -582,9 +589,9 @@ async function bootMod() {
   function fitView() {
     const ws = $('#workspace'), W = ws.clientWidth - 16, H = ws.clientHeight - 16;
     // espera | hueco | escena | hueco → la escena queda centrada en el espacio a la derecha de la espera
-    zoom = clamp(Math.min(W / (1920 * (ZONE.L + 2 * ZONE.G + 1)), H / (1080 * 1.12)), 0.12, 2.5);
+    zoom = clamp(Math.min(W / (1920 * (SX() + ZONE.G + 1)), H / (1080 * 1.12)), 0.12, 2.5);
     applyBoard(); relayout();
-    ws.scrollLeft = 0; ws.scrollTop = Math.max(0, ZONE.T * 1080 * zoom - (ws.clientHeight - 1080 * zoom) / 2);   // centrada en vertical
+    ws.scrollLeft = 0; ws.scrollTop = Math.max(0, SY() * 1080 * zoom - (ws.clientHeight - 1080 * zoom) / 2);   // centrada en vertical
     try { localStorage.setItem('livedrop-zoom', String(zoom)); } catch {}
   }
   // L = ancho de la zona de espera (fracción del ancho de la escena)
@@ -605,8 +612,8 @@ async function bootMod() {
   let layoutMap = new Map();
   // Acomoda la espera en filas (como texto), cada elemento con SU tamaño: nunca se enciman.
   function packWait(list) {
-    const gx = 1.2, gy = gx * 16 / 9, x0 = -(ZONE.L + ZONE.G) * 100 + 1.5, maxW = ZONE.L * 100 - 3;
-    let x = x0, y = -8 + 1.5, rowH = 0; const out = [];
+    const gx = 1.2, gy = gx * 16 / 9, x0 = -SX() * 100 + 1.5, maxW = ZONE.L * 100 - 3;
+    let x = x0, y = -off.y * 100 - 8 + 1.5, rowH = 0; const out = [];          // la espera no se mueve con la escena
     for (const [id, sz] of list) {
       const k = Math.min(1, maxW / sz.w), w = sz.w * k, h = sz.h * k;     // si es más ancho que la zona, se ve más chico
       if (x > x0 + 0.01 && x + w > x0 + maxW + 0.01) { x = x0; y += rowH + gy; rowH = 0; }
@@ -620,7 +627,7 @@ async function bootMod() {
   function packIcons(list) {
     const z = zoom || 0.5, sw = 1920 * z, sh = 1080 * z, CELL = 76, GAP = 8;
     const cw = CELL / sw * 100, ch = CELL / sh * 100, gx = GAP / sw * 100, gy = GAP / sh * 100;
-    const x0 = -(ZONE.L + ZONE.G) * 100 + 1.5, maxW = ZONE.L * 100 - 3, y0 = -8 + 1.5;
+    const x0 = -SX() * 100 + 1.5, maxW = ZONE.L * 100 - 3, y0 = -off.y * 100 - 8 + 1.5;   // la espera no se mueve con la escena
     const cols = Math.max(1, Math.floor((maxW + gx) / (cw + gx)));
     const out = list.map(([id, sz], k) => {
       const cx = x0 + (k % cols) * (cw + gx), cy = y0 + Math.floor(k / cols) * (ch + gy);
@@ -855,9 +862,9 @@ async function bootMod() {
     if (!drag.h) { g = { ...drag.s, x: drag.s.x + dx, y: drag.s.y + dy }; if (e.altKey) clearGuides(); else snapMove(g, drag.rect, drag.el); }
     else g = resizeGeom(drag.s, drag.h, dx, dy, drag.keep !== e.shiftKey, drag.rot0 || 0, drag.rect.width, drag.rect.height);
     // límites: que siempre quede algo dentro del área gris
-    g.x = clamp(g.x, -(ZONE.L + ZONE.G) * 100 - g.w + 4, 100 + ZONE.R * 100 - 4); g.y = clamp(g.y, -ZONE.T * 100 - g.h + 4, 100 + effB() * 100 - 4);
+    g.x = clamp(g.x, -SX() * 100 - g.w + 4, 100 + ZONE.R * 100 - 4); g.y = clamp(g.y, -SY() * 100 - g.h + 4, 100 + effB() * 100 - 4);
     // al salir de la columna de espera recupera sus dimensiones reales (si en la fila se veía reducido)
-    if (drag.fromWait && !drag.h && !drag.restored && g.x + g.w / 2 > -ZONE.G * 100) {
+    if (drag.fromWait && !drag.h && !drag.restored && g.x + g.w / 2 > -(ZONE.G + off.x) * 100) {
       drag.restored = true;
       const it0 = items[drag.id], R = it0 && realSize(it0);
       if (R && R.w > g.w * 1.05) {
@@ -892,7 +899,7 @@ async function bootMod() {
       write(d.scene, d.id, { w: d.g.w, h: d.g.h, fw: d.g.w, fh: d.g.h, wait: true }); relayout(); return;
     }
     if (centerIn(d.g)) { write(d.scene, d.id, { ...d.g, wait: false }); relayout(); return; }   // en la escena
-    if (d.g.x + d.g.w / 2 < -ZONE.G * 100) {                              // soltado en la columna de espera
+    if (d.g.x + d.g.w / 2 < -(ZONE.G + off.x) * 100) {                    // soltado en la columna de espera
       const sz = d.fromWait ? realSize(it) : { w: d.g.w, h: d.g.h };
       write(d.scene, d.id, waitSpot(sz.w, sz.h, woAtDrop(d.id, d.g))); relayout(); return;
     }
@@ -900,6 +907,32 @@ async function bootMod() {
   };
   $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); relayout(); });
   $$('[data-wview]').forEach(b => b.onclick = () => setWaitView(b.dataset.wview));
+  // Mover la escena por el área de trabajo (pestaña de arriba) y fijarla con 📌
+  const tab = $('#scene-tab'), pinBtn = $('#scene-pin');
+  const showPin = () => {
+    tab.classList.toggle('pinned', scenePinned);
+    pinBtn.textContent = scenePinned ? '📌 Fijada' : '📍 Fijar';
+    pinBtn.title = scenePinned ? 'La escena está fija. Clic para poder moverla' : 'Fijar la escena en su lugar';
+    try { localStorage.setItem('livedrop-scenePin', scenePinned ? '1' : '0'); localStorage.setItem('livedrop-sceneOff', JSON.stringify(off)); } catch {}
+  };
+  showPin();
+  pinBtn.addEventListener('pointerdown', e => e.stopPropagation());
+  pinBtn.onclick = () => { scenePinned = !scenePinned; showPin(); };
+  tab.addEventListener('dblclick', () => { if (scenePinned) return; off.x = 0; off.y = 0; applyBoard(); relayout(); showPin(); toast('Escena en su lugar original'); });
+  tab.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || scenePinned) return;
+    e.preventDefault(); e.stopPropagation();
+    const x0 = e.clientX, y0 = e.clientY, ox = off.x, oy = off.y, sw = 1920 * zoom, sh = 1080 * zoom;
+    tab.setPointerCapture(e.pointerId); tab.classList.add('active');
+    const move = ev => {
+      let nx = ox + (ev.clientX - x0) / sw, ny = oy + (ev.clientY - y0) / sh;
+      if (!ev.altKey) { if (Math.abs(nx) < 0.02) nx = 0; if (Math.abs(ny) < 0.03) ny = 0; }    // imán a su lugar original
+      off.x = clamp(nx, -ZONE.G + 0.02, 3); off.y = clamp(ny, -ZONE.T + 0.02, 3);
+      applyBoard(); relayout();
+    };
+    const up = () => { tab.removeEventListener('pointermove', move); tab.removeEventListener('pointerup', up); tab.classList.remove('active'); showPin(); };
+    tab.addEventListener('pointermove', move); tab.addEventListener('pointerup', up);
+  });
   // Línea divisoria entre la zona de espera y el resto: arrástrala para hacer la espera más ancha o angosta
   $('#wait-split').addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
@@ -958,7 +991,7 @@ async function bootMod() {
   requestAnimationFrame(() => {
     if (!savedZoom) return fitView();
     zoom = savedZoom; applyBoard(); relayout();
-    wsEl.scrollLeft = 0; wsEl.scrollTop = Math.max(0, ZONE.T * 1080 * zoom - (wsEl.clientHeight - 1080 * zoom) / 2);   // escena centrada en vertical
+    wsEl.scrollLeft = 0; wsEl.scrollTop = Math.max(0, SY() * 1080 * zoom - (wsEl.clientHeight - 1080 * zoom) / 2);   // escena centrada en vertical
   });
   // 2) Divisor entre la escena y Capas: arrastrar = Capas más ancha/angosta; doble clic o ◀▶ = contraer/expandir.
   const mainEl = $('#mod-main'), split = $('#side-split');
