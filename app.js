@@ -613,7 +613,7 @@ async function bootMod() {
   // Acomoda la espera en filas (como texto), cada elemento con SU tamaño: nunca se enciman.
   function packWait(list) {
     const gx = 1.2, gy = gx * 16 / 9, x0 = -SX() * 100 + 1.5, maxW = ZONE.L * 100 - 3;
-    let x = x0, y = -off.y * 100 - 8 + 1.5, rowH = 0; const out = [];          // la espera no se mueve con la escena
+    let x = x0, y = -SY() * 100 + 1.5, rowH = 0; const out = [];          // empieza arriba del todo del área (no se mueve con la escena)
     for (const [id, sz] of list) {
       const k = Math.min(1, maxW / sz.w), w = sz.w * k, h = sz.h * k;     // si es más ancho que la zona, se ve más chico
       if (x > x0 + 0.01 && x + w > x0 + maxW + 0.01) { x = x0; y += rowH + gy; rowH = 0; }
@@ -627,7 +627,7 @@ async function bootMod() {
   function packIcons(list) {
     const z = zoom || 0.5, sw = 1920 * z, sh = 1080 * z, CELL = 76, GAP = 8;
     const cw = CELL / sw * 100, ch = CELL / sh * 100, gx = GAP / sw * 100, gy = GAP / sh * 100;
-    const x0 = -SX() * 100 + 1.5, maxW = ZONE.L * 100 - 3, y0 = -off.y * 100 - 8 + 1.5;   // la espera no se mueve con la escena
+    const x0 = -SX() * 100 + 1.5, maxW = ZONE.L * 100 - 3, y0 = -SY() * 100 + 1.5 * 16 / 9;   // desde arriba del todo del área
     const cols = Math.max(1, Math.floor((maxW + gx) / (cw + gx)));
     const out = list.map(([id, sz], k) => {
       const cx = x0 + (k % cols) * (cw + gx), cy = y0 + Math.floor(k / cols) * (ch + gy);
