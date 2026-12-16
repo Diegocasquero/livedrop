@@ -33,8 +33,9 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
+const START_GRACE = 2.5;       // al EMPEZAR desde 0, un retraso de red menor a esto no recorta el inicio (se reproduce desde 0 un poco tarde)
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
@@ -412,8 +413,20 @@ class Stage {
       if (canSeek && Math.abs(m.currentTime - target) > 0.25) { n.lastSeek = -1e9; this.seek(n, target); }
       return;
     }
-    if (dur && !it.loop && target >= dur - 0.05) { if (!m.paused) m.pause(); return; }   // ya terminó
-    if (canSeek && Math.abs(m.currentTime - target) > DRIFT) this.seek(n, target);
+    // Inicio sin recortes: la orden "play" llega con algo de retraso (red, reloj del otro mod, carga del archivo).
+    // Si empezó desde 0 hace poco, en vez de saltar adelante (y comerse el inicio) se reproduce desde 0
+    // y se recuerda ese retraso ("shift") para que la corrección de desfase no lo vuelva a recortar.
+    const key = `${it.startAt}:${it.offset || 0}`;
+    if (n.playKey !== key) { n.playKey = key; n.shift = 0; n.grace = !(it.offset > 0); }
+    if (n.grace) {
+      const raw = mediaTime(it, null);
+      if (raw < START_GRACE && m.currentTime < 0.3) n.shift = Math.max(0, raw - m.currentTime);
+      else n.grace = false;
+    }
+    let want = target;
+    if (n.shift) { want = Math.max(0, mediaTime(it, null) - n.shift); if (dur) want = it.loop ? want % dur : Math.min(want, dur); }
+    if (dur && !it.loop && want >= dur - 0.05) { if (!m.paused) m.pause(); return; }   // ya terminó
+    if (canSeek && Math.abs(m.currentTime - want) > DRIFT) this.seek(n, want);
     if (m.paused) safePlay(m);
   }
   syncAll() {
