@@ -83,7 +83,7 @@ la página de Realtime Database.
 - **Deshacer / Rehacer:** `Ctrl+Z` y `Ctrl+Y` (o los botones ↶ ↷), también después de borrar algo o meterlo a la escena.
 - **Atajos:** flechas para mover (`Shift` ×10) · `H` mostrar/ocultar · `Supr` eliminar · `Ctrl+D` duplicar · `Esc` dos veces oculta TODO (botón de pánico).
 - **⏹️ Stop (audios, videos y voces IA):** en *Capas*, el botón ⏹️ detiene el elemento y hace que **no se reproduzca solo** al arrastrarlo a la escena; lo inicias tú con ▶️ cuando quieras. Se quita pulsándolo otra vez. También puedes marcar *⏹️ No reproducir al arrastrar* al añadirlo.
-- **Al terminar, volver a la espera:** cuando un meme termina, se desvanece y regresa solo a la zona de espera.
+- **Al terminar, volver a la espera:** cuando un meme termina, se desvanece y regresa solo a la zona de espera. Las **voces IA** no: se quedan en la escena al terminar (usa ⏹️ para controlarlas).
 - **🎧 Escuchar:** por defecto tu panel está en silencio para que no escuches el audio dos veces.
 
 ## Notas

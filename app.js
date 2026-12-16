@@ -33,7 +33,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
@@ -1207,7 +1207,7 @@ async function bootMod() {
     }
     for (const [id, it] of Object.entries(scenes.items)) {
       if (!isMedia(it.type)) continue;
-      if (it.autoHide && it.visible && it.playing && inCanvas(it) && isEnded(it, S.items.duration(id))) {
+      if (it.autoHide && it.type !== 'tts' && it.visible && it.playing && inCanvas(it) && isEnded(it, S.items.duration(id))) {
         if (!autoHidden.has(id)) {
           autoHidden.add(id);
           write('items', id, { visible: false, playing: false, offset: 0 });               // se desvanece en OBS…
@@ -1233,7 +1233,7 @@ async function bootMod() {
       </div>`;
     if (t === 'image' || t === 'video') h += field('Ajuste', `<select data-f="fit" class="input py-1 mt-0.5">
         <option value="contain">Contener (sin recorte)</option><option value="cover">Cubrir (recorta)</option><option value="fill">Estirar</option></select>`);
-    if (isMedia(t)) h += '<label class="chk text-xs text-zinc-300"><input type="checkbox" data-f="autoHide"> Ocultar automáticamente al terminar (si no hay bucle)</label>';
+    if (isMedia(t) && t !== 'tts') h += '<label class="chk text-xs text-zinc-300"><input type="checkbox" data-f="autoHide"> Ocultar automáticamente al terminar (si no hay bucle)</label>';
     if (t === 'tts') h += `<div class="rounded-lg border border-zinc-700 p-2 space-y-2">
         ${(it.engine || 'piper') === 'fish'
           ? field('Voz (Fish Audio)', `<select data-f="voice" class="input py-1 mt-0.5">${voiceOpts(it.voice)}${it.voice && !fishVoices.some(v => v.id === it.voice) ? `<option value="${it.voice}" selected>${(it.voiceName || it.voice.slice(0, 8)).replace(/</g, '&lt;')}</option>` : ''}</select>`)
@@ -1346,6 +1346,7 @@ async function bootMod() {
     $('#tts-fields').hidden = t !== 'tts';
     $('#a-text').placeholder = t === 'tts' ? 'Escribe lo que dirá la voz…' : 'Escribe el texto…';
     $$('#add-form .media-only').forEach(el => el.hidden = !isMedia(t));
+    $('#a-autohide').closest('label').hidden = !isMedia(t) || t === 'tts';   // la voz IA no vuelve sola a la espera (para eso está ⏹️)
     fileIn.accept = t === 'text' || t === 'tts' ? '' : `${t}/*`;
   }
   $$('#type-tabs .tab').forEach(b => b.onclick = () => setType(b.dataset.type));
@@ -1532,7 +1533,7 @@ async function bootMod() {
           name: item.name || text.slice(0, 30), text, engine: vc.engine, voice: vc.voice, voiceName: vc.voiceName, speed: vc.speed, showText: $('#a-showtext').checked,
           color: $('#a-color').value, fontSize: +$('#a-size').value || 80, font: $('#a-font').value, align: 'center', bold: false,
           stroke: true, strokeColor: '#000000', strokeWidth: 8, shadow: true, bgOn: false, bg: '#000000', bgAlpha: 0.6,
-          muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked, hold: $('#a-hold').checked, volume: 1, playing: direct && !$('#a-hold').checked, offset: 0,
+          muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: false, hold: $('#a-hold').checked, volume: 1, playing: direct && !$('#a-hold').checked, offset: 0,
           ...(direct ? { x: 20, y: 40, w: 60, h: 20 } : waitSpot(60, 20))
         });
         Object.assign(item, await upload(new File([v.blob], `voz.${v.ext}`, { type: v.mime }), id));
