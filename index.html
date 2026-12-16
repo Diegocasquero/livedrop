@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Comic+Neue:wght@700&family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=26">
+  <link rel="stylesheet" href="style.css?v=27">
 </head>
 <body>
 
@@ -225,6 +225,7 @@
               <label class="chk" title="Si no, aparece en la zona de espera y tú lo arrastras a la escena"><input type="checkbox" id="a-direct"> Poner directo en la escena</label>
               <label class="chk media-only"><input type="checkbox" id="a-loop"> Bucle</label>
               <label class="chk media-only"><input type="checkbox" id="a-muted"> Silenciado</label>
+              <label class="chk media-only" title="Al arrastrarlo a la escena no se reproduce solo: lo inicias tú con ▶️ en Capas"><input type="checkbox" id="a-hold"> ⏹️ No reproducir al arrastrar</label>
               <label class="chk media-only" title="Cuando termina se desvanece y vuelve a la zona de espera"><input type="checkbox" id="a-autohide" checked> Al terminar, volver a la espera</label>
             </div>
             <div id="a-progress" class="hidden h-1.5 rounded bg-zinc-800 overflow-hidden"><div class="h-full w-0 bg-fuchsia-500 transition-all"></div></div>
@@ -253,6 +254,6 @@
   </div>
 
   <div id="toast-wrap"></div>
-  <script type="module" src="app.js?v=26"></script>
+  <script type="module" src="app.js?v=27"></script>
 </body>
 </html>

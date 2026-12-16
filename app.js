@@ -33,7 +33,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
@@ -90,7 +90,7 @@ function norm(v) {
     ...v,
     x: num(v.x, 35), y: num(v.y, 35), w: num(v.w, 30), h: num(v.h, 30), z: num(v.z, 0),
     opacity: clamp(num(v.opacity, 1), 0, 1), volume: clamp(num(v.volume, 1), 0, 1),
-    visible: v.visible !== false, muted: !!v.muted, loop: !!v.loop, playing: !!v.playing,
+    visible: v.visible !== false, muted: !!v.muted, loop: !!v.loop, playing: !!v.playing, hold: !!v.hold,
     offset: num(v.offset, 0), startAt: num(v.startAt, 0), fit: v.fit || 'contain',
     fontSize: num(v.fontSize, 80), strokeWidth: num(v.strokeWidth, 6), bgAlpha: clamp(num(v.bgAlpha, 0.6), 0, 1)
   };
@@ -767,13 +767,18 @@ async function bootMod() {
     visible(id) {
       const it = items[id]; if (!it) return;
       if (it.visible) patch(id, { visible: false, playing: false, offset: 0 });
-      else patch(id, isMedia(it.type) ? { visible: true, playing: true, offset: 0, startAt: now() } : { visible: true });
+      else patch(id, isMedia(it.type) ? (it.hold ? { visible: true, playing: false, offset: 0 } : { visible: true, playing: true, offset: 0, startAt: now() }) : { visible: true });
     },
     restart(id) { patch(id, { playing: true, offset: 0, startAt: now() }); },
     pause(id) {
       const it = items[id], d = cur().duration(id);
       if (it.playing && !isEnded(it, d)) patch(id, { playing: false, offset: mediaTime(it, d) });
       else patch(id, { playing: true, offset: isEnded(it, d) ? 0 : (it.playing ? 0 : it.offset), startAt: now() });
+    },
+    stop(id) {                                  // ⏹️ detener y no reproducir solo al arrastrar a la escena
+      const it = items[id]; if (!it) return;
+      if (it.hold) { patch(id, { hold: false }); toast('▶️ Se reproducirá solo al arrastrarlo a la escena'); }
+      else { patch(id, { hold: true, playing: false, offset: 0 }); toast('⏹️ Detenido · al arrastrarlo a la escena no sonará hasta que pulses ▶️'); }
     },
     loop(id) { const it = items[id]; patch(id, { loop: !it.loop, offset: mediaTime(it, cur().duration(id)), startAt: now() }); },
     mute(id) { patch(id, { muted: !items[id].muted }); },
@@ -953,7 +958,7 @@ async function bootMod() {
     if (crossed) {                               // cruzó el borde de la escena
       drag.wasIn = nowIn;
       const it = items[drag.id];
-      if (it && isMedia(it.type)) write(drag.scene, drag.id, nowIn ? { playing: true, offset: 0, startAt: now() } : { playing: false, offset: 0 });
+      if (it && isMedia(it.type)) write(drag.scene, drag.id, nowIn && !it.hold ? { playing: true, offset: 0, startAt: now() } : { playing: false, offset: 0 });
       drag.el.classList.toggle('drop-hint', nowIn);
     }
     Object.assign(drag.wrap.style, { left: g.x + '%', top: g.y + '%', width: g.w + '%', height: g.h + '%' });
@@ -1128,6 +1133,7 @@ async function bootMod() {
       <div class="flex items-center gap-1.5">
         <button class="ib" data-act="restart" title="Reproducir desde el inicio">⏮️</button>
         <button class="ib" data-act="pause" title="Pausar / Reanudar"></button>
+        <button class="ib" data-act="stop" title="Stop: detener y que NO se reproduzca solo al arrastrarlo a la escena (luego pulsa ▶️ cuando quieras). Pulsa otra vez para quitarlo.">⏹️</button>
         <button class="ib" data-act="loop" title="Bucle on/off">🔁</button>
         <button class="ib" data-act="mute" title="Silenciar / Activar audio"></button>
         <input type="range" class="vol" data-act="volume" min="0" max="100" step="1" title="Volumen">
@@ -1154,6 +1160,7 @@ async function bootMod() {
     const d = cur().duration(id);
     $('[data-act=pause]', row).textContent = it.playing && !isEnded(it, d) ? '⏸️' : '▶️';
     $('[data-act=loop]', row).className = 'ib ' + (it.loop ? 'info' : '');
+    $('[data-act=stop]', row).className = 'ib ' + (it.hold ? 'bad' : '');
     const mu = $('[data-act=mute]', row);
     mu.textContent = it.muted ? '🔇' : '🔊'; mu.className = 'ib ' + (it.muted ? 'bad' : '');
     const vol = $('[data-act=volume]', row);
@@ -1525,7 +1532,7 @@ async function bootMod() {
           name: item.name || text.slice(0, 30), text, engine: vc.engine, voice: vc.voice, voiceName: vc.voiceName, speed: vc.speed, showText: $('#a-showtext').checked,
           color: $('#a-color').value, fontSize: +$('#a-size').value || 80, font: $('#a-font').value, align: 'center', bold: false,
           stroke: true, strokeColor: '#000000', strokeWidth: 8, shadow: true, bgOn: false, bg: '#000000', bgAlpha: 0.6,
-          muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked, volume: 1, playing: direct, offset: 0,
+          muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked, hold: $('#a-hold').checked, volume: 1, playing: direct && !$('#a-hold').checked, offset: 0,
           ...(direct ? { x: 20, y: 40, w: 60, h: 20 } : waitSpot(60, 20))
         });
         Object.assign(item, await upload(new File([v.blob], `voz.${v.ext}`, { type: v.mime }), id));
@@ -1552,7 +1559,7 @@ async function bootMod() {
         });
         if (isMedia(type)) Object.assign(item, {
           muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked,
-          volume: 1, playing: direct, offset: 0
+          hold: $('#a-hold').checked, volume: 1, playing: direct && !$('#a-hold').checked, offset: 0
         });
         Object.assign(item, file ? await upload(file, id) : { src: url });
       } catch (err) {
