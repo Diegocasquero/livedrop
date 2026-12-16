@@ -2,7 +2,6 @@
   "rules": {
     ".read": false,
     ".write": false,
-
     "secrets": {
       "$room": {
         ".read": false,
@@ -10,7 +9,6 @@
         ".validate": "newData.isString() && newData.val().length >= 4 && newData.val().length <= 100"
       }
     },
-
     "members": {
       "$room": {
         "$uid": {
@@ -19,11 +17,16 @@
         }
       }
     },
-
     "rooms": {
       "$room": {
         ".read": true,
-        ".write": "auth != null && root.child('members').child($room).child(auth.uid).exists()"
+        ".write": "auth != null && root.child('members').child($room).child(auth.uid).exists()",
+        "viewers": {
+          "$vid": {
+            ".write": "$vid.matches(/^[a-z0-9]{6,20}$/)",
+            ".validate": "!newData.exists() || (newData.child('at').isNumber() && newData.child('n').isNumber())"
+          }
+        }
       }
     }
   }

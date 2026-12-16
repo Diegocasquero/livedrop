@@ -30,10 +30,10 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const round2 = v => Math.round(v * 100) / 100;
 const num = (v, d) => (typeof v === 'number' && isFinite(v)) ? v : d;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const isMedia = t => t === 'video' || t === 'audio';
+const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 23;
+const APP_VERSION = 26;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
@@ -46,7 +46,7 @@ const centerIn = it => { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; retur
 // L = zona de espera a la izquierda (se puede agrandar desde el panel).
 const ZONE = { L: 0.7, G: 0.12, R: 0.6, T: 0.45, B: 0.45 };   // G: zona libre entre la espera y la escena   // R/T/B: área de trabajo a la derecha, arriba y abajo de la escena
 const ZONE_SIZES = { normal: 0.4, grande: 0.7, enorme: 1.1 };
-const ICON = { video: '🎬', image: '🖼️', audio: '🔊', text: '🔤' };
+const ICON = { video: '🎬', image: '🖼️', audio: '🔊', text: '🔤', tts: '🗣️' };
 const FONTS = {
   anton: "'Anton', Impact, sans-serif",
   impact: "Impact, 'Anton', 'Arial Black', sans-serif",
@@ -94,6 +94,75 @@ function norm(v) {
     offset: num(v.offset, 0), startAt: num(v.startAt, 0), fit: v.fit || 'contain',
     fontSize: num(v.fontSize, 80), strokeWidth: num(v.strokeWidth, 6), bgAlpha: clamp(num(v.bgAlpha, 0.6), 0, 1)
   };
+}
+
+/* ------------------------------ Voz IA (Piper TTS en el navegador) ------------------------------
+ * Gratis y sin API key: el modelo de voz se descarga una sola vez (queda guardado en el navegador)
+ * y el audio se genera en TU PC. Luego se sube como un audio normal, así OBS lo reproduce sin problemas. */
+const TTS_VOICES = [
+  ['es_MX-claude-high', 'Claude · México (alta calidad)'],
+  ['es_MX-ald-medium', 'Ald · México'],
+  ['es_ES-davefx-medium', 'Dave · España'],
+  ['es_ES-sharvard-medium', 'Sharvard · España'],
+  ['es_ES-carlfm-x_low', 'Carl · España (ligera, descarga rápida)'],
+  ['en_US-hfc_female-medium', 'Inglés · mujer'],
+  ['en_US-lessac-medium', 'Inglés · hombre'],
+  ['pt_BR-faber-medium', 'Portugués · Brasil']
+];
+const TTS_WASM = {
+  onnxWasm: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/',
+  piperData: 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.data',
+  piperWasm: 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm'
+};
+let ttsLib = null;
+async function synthVoice(text, voiceId, onProg) {
+  ttsLib ||= await import('./lib/piper/piper-tts-web.js');
+  const T = ttsLib.TtsSession;
+  if (T._instance && T._instance.voiceId !== voiceId) T._instance = null;    // otra voz → sesión nueva
+  try {
+    const s = await T.create({ voiceId, progress: onProg, wasmPaths: TTS_WASM });
+    return await s.predict(text);
+  } catch (e) { T._instance = null; throw e; }
+}
+
+/* ------------------------------ Voz IA con Fish Audio (voces clonadas / personalizadas) ------------------------------
+ * La API key se guarda SOLO en este navegador (localStorage), nunca en Firebase.
+ * Si el navegador bloquea la llamada directa (CORS), se puede usar un intermediario (fish-proxy-worker.js). */
+const FISH_MODELS = [
+  ['s3-pro-free', 'S3 Pro · gratis (recomendado)'],
+  ['s2.1-pro-free', 'S2.1 Pro · gratis'],
+  ['s3-pro', 'S3 Pro · de pago (usa saldo)'],
+  ['s2.1-pro', 'S2.1 Pro · de pago (usa saldo)']
+];
+const fishCfg = { key: '', model: 's3-pro-free', proxy: '' };
+try { Object.assign(fishCfg, JSON.parse(localStorage.getItem('livedrop-fish') || '{}')); } catch {}
+const saveFishCfg = () => { try { localStorage.setItem('livedrop-fish', JSON.stringify(fishCfg)); } catch {} };
+const fishBase = () => (fishCfg.proxy || 'https://api.fish.audio').trim().replace(/\/+$/, '');
+const fishId = v => (String(v || '').match(/[a-f0-9]{32}/i) || [''])[0].toLowerCase();   // acepta el ID o la URL de la voz
+async function fishFetch(path, init = {}) {
+  if (!fishCfg.key) throw new Error('Falta tu API key de Fish Audio (abre ⚙️ Configurar Fish Audio)');
+  let res;
+  try {
+    res = await fetch(fishBase() + path, { ...init, headers: { Authorization: `Bearer ${fishCfg.key.trim()}`, ...(init.headers || {}) } });
+  } catch {
+    throw new Error(fishCfg.proxy
+      ? 'No se pudo conectar con tu intermediario. Revisa la URL del proxy.'
+      : 'El navegador bloqueó la conexión directa con Fish Audio. Configura el intermediario gratuito (ver "¿No conecta?" en ⚙️ Configurar Fish Audio).');
+  }
+  if (!res.ok) {
+    let msg = ''; try { const j = await res.json(); msg = j.message || j.detail || ''; } catch {}
+    const base = { 400: 'Petición inválida (¿ID de voz correcto?)', 401: 'API key inválida', 402: 'Sin saldo para ese modelo: elige un modelo "gratis"', 403: 'Sin permiso para usar esa voz o ese modelo', 429: 'Demasiadas peticiones, espera un momento' }[res.status] || `Error ${res.status} de Fish Audio`;
+    throw new Error(base + (msg ? ` — ${msg}` : ''));
+  }
+  return res;
+}
+async function fishTTS(text, voiceId, speed = 1) {
+  const body = { text, format: 'mp3', mp3_bitrate: 128, latency: 'normal', prosody: { speed: clamp(+speed || 1, 0.5, 2) } };
+  if (voiceId) body.reference_id = voiceId;
+  const res = await fishFetch('/v1/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', model: fishCfg.model || 's3-pro-free' }, body: JSON.stringify(body) });
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength < 200) throw new Error('Fish Audio devolvió un audio vacío');
+  return new Blob([buf], { type: 'audio/mpeg' });
 }
 
 /* ------------------------------ rutas ------------------------------ */
@@ -166,7 +235,7 @@ class Stage {
   get interactive() { return !!this.opts.interactive; }
   rescale() {
     this.scale = (this.el.clientHeight || window.innerHeight) / 1080;
-    for (const n of this.nodes.values()) if (n.type === 'text') this.applyText(n, this.items[n.id]);
+    for (const n of this.nodes.values()) if (n.textEl) this.applyText(n, this.items[n.id]);
   }
   /* Duración de las animaciones para este cambio:
    *  - justo después de "pasar al vivo" con efecto Desplazar → todo se desliza (posición, tamaño y fundido)
@@ -198,15 +267,16 @@ class Stage {
       n.media = img; wrap.append(img);
       resolveSrc(it).then(u => { if (this.nodes.get(id) === n) img.src = u; });
     } else if (isMedia(it.type)) {
-      const m = document.createElement(it.type);
+      const m = document.createElement(it.type === 'video' ? 'video' : 'audio');
       m.className = 'media'; m.preload = 'auto'; m.playsInline = true; m.muted = true;
       m.setAttribute('playsinline', '');
       ['loadedmetadata', 'canplay'].forEach(ev => m.addEventListener(ev, () => this.sync(id)));
       m.addEventListener('error', () => this.opts.onMediaError?.(id));
       n.media = m; wrap.append(m);
-      if (it.type === 'audio' && this.interactive) {
+      if ((it.type === 'audio' || it.type === 'tts') && this.interactive) {
         n.chip = document.createElement('div'); n.chip.className = 'audio-chip'; wrap.append(n.chip);
       }
+      if (it.type === 'tts') { n.textEl = document.createElement('div'); n.textEl.className = 'text-content'; wrap.append(n.textEl); }
       resolveSrc(it).then(u => { if (this.nodes.get(id) === n) { m.src = u; this.sync(id); } });
     } else {
       n.textEl = document.createElement('div'); n.textEl.className = 'text-content'; wrap.append(n.textEl);
@@ -254,7 +324,7 @@ class Stage {
     const rot = lay ? 0 : num(it.rot, 0);                       // en la zona de espera no se gira
     if (!this.opts.isRotating?.(n.id)) w.style.transform = rot ? `rotate(${rot}deg)` : '';
     if (n.tools) n.tools.style.transform = `translateX(-50%) rotate(${-rot}deg)`;   // la barrita siempre derecha
-    const inner = n.textEl || (it.type !== 'audio' ? n.media : n.chip);
+    const inner = it.type === 'tts' ? (it.showText ? n.textEl : n.chip) : (n.textEl || (it.type !== 'audio' ? n.media : n.chip));
     if (inner) inner.style.transform = (it.flipX || it.flipY) ? `scale(${it.flipX ? -1 : 1}, ${it.flipY ? -1 : 1})` : '';
     if (this.interactive) {
       // panel: sin fundidos (respuesta inmediata)
@@ -271,9 +341,10 @@ class Stage {
       w.title = it.name || '';
       w.classList.toggle('selected', this.opts.selected?.() === n.id);
       n.label.textContent = it.name || it.type;
-      if (n.chip) n.chip.textContent = `🔊 ${it.name || 'Audio'}`;
+      if (n.chip) n.chip.textContent = it.type === 'tts' ? `🗣️ ${it.name || 'Voz'}` : `🔊 ${it.name || 'Audio'}`;
+      if (it.type === 'tts') { n.textEl.style.display = it.showText ? '' : 'none'; n.chip.style.display = it.showText ? 'none' : ''; }
     } else {
-      const vis = it.visible && it.type !== 'audio';
+      const vis = it.visible && it.type !== 'audio' && !(it.type === 'tts' && !it.showText);   // voz sin texto: solo suena
       if (n.fresh) {                                   // recién creado: aparece en su sitio desde opacidad 0
         n.fresh = false; w.style.transition = 'none'; setGeom();
         w.style.opacity = T.fade ? '0' : String(it.opacity);
@@ -294,8 +365,8 @@ class Stage {
         } else w.style.display = 'none';
       }
     }
-    if (n.media && it.type !== 'audio') n.media.style.objectFit = it.fit;
-    if (n.type === 'text') this.applyText(n, it);
+    if (n.media && it.type !== 'audio' && it.type !== 'tts') n.media.style.objectFit = it.fit;
+    if (n.textEl) this.applyText(n, it);
     if (isMedia(n.type)) this.sync(n.id);
   }
   applyText(n, it) {
@@ -1156,8 +1227,16 @@ async function bootMod() {
     if (t === 'image' || t === 'video') h += field('Ajuste', `<select data-f="fit" class="input py-1 mt-0.5">
         <option value="contain">Contener (sin recorte)</option><option value="cover">Cubrir (recorta)</option><option value="fill">Estirar</option></select>`);
     if (isMedia(t)) h += '<label class="chk text-xs text-zinc-300"><input type="checkbox" data-f="autoHide"> Ocultar automáticamente al terminar (si no hay bucle)</label>';
-    if (t === 'text') {
-      h += field('Texto', '<textarea data-f="text" rows="2" class="input mt-0.5"></textarea>');
+    if (t === 'tts') h += `<div class="rounded-lg border border-zinc-700 p-2 space-y-2">
+        ${(it.engine || 'piper') === 'fish'
+          ? field('Voz (Fish Audio)', `<select data-f="voice" class="input py-1 mt-0.5">${voiceOpts(it.voice)}${it.voice && !fishVoices.some(v => v.id === it.voice) ? `<option value="${it.voice}" selected>${(it.voiceName || it.voice.slice(0, 8)).replace(/</g, '&lt;')}</option>` : ''}</select>`)
+            + field('Velocidad', '<input data-f="speed" type="number" min="0.5" max="2" step="0.05" class="input py-1 mt-0.5">')
+          : field('Voz (Piper)', `<select data-f="voice" class="input py-1 mt-0.5">${TTS_VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`)}
+        <label class="chk text-xs text-zinc-300"><input type="checkbox" data-f="showText"> Mostrar el texto en pantalla</label>
+        <button class="btn btn-xs w-full" data-pact="regen" title="Vuelve a generar el audio con el texto y la voz de aquí">🔄 Regenerar voz (si cambiaste el texto o la voz)</button>
+      </div>`;
+    if (t === 'text' || t === 'tts') {
+      h += field(t === 'tts' ? 'Texto (lo que dice la voz)' : 'Texto', '<textarea data-f="text" rows="2" class="input mt-0.5"></textarea>');
       h += `<div class="grid grid-cols-3 gap-2">
         ${field('Color', '<input data-f="color" type="color" class="color">')}
         ${field('Tamaño px', '<input data-f="fontSize" type="number" min="8" max="400" class="input py-1 mt-0.5">')}
@@ -1235,6 +1314,7 @@ async function bootMod() {
     if (act === 'full') patch(sel, { x: 0, y: 0, w: 100, h: 100 });
     if (act === 'dup') ops.dup(sel);
     if (act === 'towait') ops.out(sel);
+    if (act === 'regen') regenVoice(sel);
     if (act === 'ratio') {
       const m = cur().nodes.get(sel)?.media;
       const nw = m?.videoWidth || m?.naturalWidth, nh = m?.videoHeight || m?.naturalHeight;
@@ -1254,10 +1334,12 @@ async function bootMod() {
   function setType(t) {
     addType = t;
     $$('#type-tabs .tab').forEach(b => b.classList.toggle('active', b.dataset.type === t));
-    $('#text-fields').hidden = t !== 'text';
-    $('#src-fields').hidden = t === 'text';
+    $('#text-fields').hidden = t !== 'text' && t !== 'tts';
+    $('#src-fields').hidden = t === 'text' || t === 'tts';
+    $('#tts-fields').hidden = t !== 'tts';
+    $('#a-text').placeholder = t === 'tts' ? 'Escribe lo que dirá la voz…' : 'Escribe el texto…';
     $$('#add-form .media-only').forEach(el => el.hidden = !isMedia(t));
-    fileIn.accept = t === 'text' ? '' : `${t}/*`;
+    fileIn.accept = t === 'text' || t === 'tts' ? '' : `${t}/*`;
   }
   $$('#type-tabs .tab').forEach(b => b.onclick = () => setType(b.dataset.type));
   setType('video');
@@ -1268,6 +1350,108 @@ async function bootMod() {
     const t = f && typeFromMime(f.type); if (t) setType(t);
   });
   const setProg = p => { progWrap.classList.toggle('hidden', p == null); progBar.style.width = `${Math.round((p || 0) * 100)}%`; };
+
+  /* ---- Voz IA: Fish Audio (tus voces) o Piper (gratis, en tu PC) ---- */
+  const ttsStatus = $('#a-tts-status'), TTS_HINT = { fish: 'Fish Audio: voces clonadas o de su biblioteca. Tu API key se guarda solo en este navegador.', piper: 'Piper: gratis y en tu PC. La primera vez que uses una voz se descarga (20–120 MB) y queda guardada.' };
+  let ttsEngine = 'fish'; try { ttsEngine = localStorage.getItem('livedrop-ttsEngine') || 'fish'; } catch {}
+  let fishVoices = [];                                          // [{vid, name, id}] — lista compartida de la sala (los IDs no son secretos)
+  $('#a-voice').innerHTML = TTS_VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  try { $('#a-voice').value = localStorage.getItem('livedrop-voice') || TTS_VOICES[0][0]; } catch {}
+  $('#a-voice').onchange = e => { try { localStorage.setItem('livedrop-voice', e.target.value); } catch {} };
+  $('#fish-model').innerHTML = FISH_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  $('#fish-key').value = fishCfg.key; $('#fish-model').value = fishCfg.model; $('#fish-proxy').value = fishCfg.proxy;
+  $('#fish-key').oninput = e => { fishCfg.key = e.target.value.trim(); saveFishCfg(); updFishState(); };
+  $('#fish-model').onchange = e => { fishCfg.model = e.target.value; saveFishCfg(); };
+  $('#fish-proxy').oninput = e => { fishCfg.proxy = e.target.value.trim(); saveFishCfg(); };
+  $('#fish-key-show').onclick = () => { const k = $('#fish-key'); k.type = k.type === 'password' ? 'text' : 'password'; };
+  function updFishState() {
+    $('#fish-state').textContent = fishCfg.key ? (fishVoices.length ? `✔ API key guardada · ${fishVoices.length} voz(es)` : '✔ API key guardada · añade tus voces abajo') : '⚠️ Falta la API key';
+    $('#fish-state').className = 'text-[11px] ' + (fishCfg.key ? 'text-emerald-400' : 'text-amber-400');
+  }
+  const voiceOpts = (sel) => fishVoices.length
+    ? fishVoices.map(v => `<option value="${v.id}" ${v.id === sel ? 'selected' : ''}>${v.name.replace(/</g, '&lt;')}</option>`).join('')
+    : '<option value="">(voz por defecto de Fish Audio)</option>';
+  function renderFishVoices() {
+    const cur = $('#a-fish-voice').value;
+    $('#a-fish-voice').innerHTML = voiceOpts(cur);
+    if (cur && fishVoices.some(v => v.id === cur)) $('#a-fish-voice').value = cur;
+    $('#fish-list').innerHTML = fishVoices.length ? fishVoices.map(v =>
+      `<div class="flex items-center gap-2 text-xs"><span class="flex-1 truncate">🐟 ${v.name.replace(/</g, '&lt;')} <span class="text-zinc-500">${v.id.slice(0, 8)}…</span></span><button type="button" class="btn btn-xs" data-delvoice="${v.vid}" title="Quitar de la lista">✕</button></div>`).join('')
+      : '<p class="text-[11px] text-zinc-500">Aún no hay voces. Pega el ID (o la URL) de una voz de fish.audio, o pulsa "Cargar mis voces".</p>';
+    updFishState(); propsFor = null; renderProps();
+  }
+  $('#fish-add').onclick = () => {
+    const id = fishId($('#fish-new-id').value), name = $('#fish-new-name').value.trim();
+    if (!id) return toast('Pega el ID de 32 caracteres o la URL de la voz de fish.audio', 'error');
+    if (fishVoices.some(v => v.id === id)) return toast('Esa voz ya está en la lista');
+    set(ref(db, rp(`voices/${newId()}`)), { id, name: name || `Voz ${fishVoices.length + 1}`, at: now() }).catch(errToast);
+    $('#fish-new-id').value = ''; $('#fish-new-name').value = '';
+  };
+  $('#fish-list').addEventListener('click', e => { const vid = e.target.dataset.delvoice; if (vid) remove(ref(db, rp(`voices/${vid}`))).catch(errToast); });
+  $('#fish-load').onclick = async () => {
+    const b = $('#fish-load'); b.disabled = true;
+    try {
+      const res = await fishFetch('/model?self=true&page_size=100&page_number=1');
+      const j = await res.json(), list = j.items || j.data || [];
+      let n = 0;
+      for (const m of list) {
+        const id = fishId(m._id || m.id); if (!id || fishVoices.some(v => v.id === id)) continue;
+        await set(ref(db, rp(`voices/${newId()}`)), { id, name: (m.title || 'Mi voz').slice(0, 60), at: now() }); n++;
+      }
+      toast(n ? `✔ ${n} voz(es) cargadas de tu cuenta` : 'No se encontraron voces nuevas en tu cuenta', n ? 'ok' : 'info');
+    } catch (e) { toast(e.message || String(e), 'error', 8000); }
+    finally { b.disabled = false; }
+  };
+  onValue(ref(db, rp('voices')), snap => {
+    fishVoices = Object.entries(snap.val() || {}).filter(([, v]) => v && v.id).map(([vid, v]) => ({ vid, id: v.id, name: v.name || 'Voz', at: num(v.at, 0) })).sort((a, b) => a.at - b.at);
+    renderFishVoices();
+  }, () => {});
+  function setEngine(e) {
+    ttsEngine = e; try { localStorage.setItem('livedrop-ttsEngine', e); } catch {}
+    $$('[data-engine]').forEach(b => b.classList.toggle('active', b.dataset.engine === e));
+    $('#fish-box').hidden = e !== 'fish'; $('#piper-box').hidden = e !== 'piper';
+    ttsStatus.textContent = TTS_HINT[e];
+  }
+  $$('[data-engine]').forEach(b => b.onclick = () => setEngine(b.dataset.engine));
+  $('#a-fish-speed').oninput = e => { $('#a-fish-speed-v').textContent = `${(+e.target.value).toFixed(2)}×`; };
+  setEngine(ttsEngine); renderFishVoices();
+
+  const ttsProgress = p => {
+    if (!p || !p.total) return;
+    if (p.url === 'tts://inference-progress') { ttsStatus.textContent = `🗣️ Generando voz… ${p.loaded}/${p.total}`; return; }
+    setProg(p.loaded / p.total);
+    ttsStatus.textContent = `⬇️ Descargando la voz ${Math.round(p.loaded / p.total * 100)}% (solo la primera vez, luego queda guardada)`;
+  };
+  // cfg = { engine, voice, speed } → { blob, ext, mime }
+  async function makeVoice(text, cfg) {
+    ttsStatus.textContent = cfg.engine === 'fish' ? '🐟 Generando con Fish Audio…' : '🗣️ Preparando la voz…';
+    try {
+      if (cfg.engine === 'fish') return { blob: await fishTTS(text, cfg.voice, cfg.speed), ext: 'mp3', mime: 'audio/mpeg' };
+      return { blob: await synthVoice(text, cfg.voice || TTS_VOICES[0][0], ttsProgress), ext: 'wav', mime: 'audio/wav' };
+    } finally { ttsStatus.textContent = TTS_HINT[ttsEngine]; }
+  }
+  const formVoiceCfg = () => ttsEngine === 'fish'
+    ? { engine: 'fish', voice: $('#a-fish-voice').value, speed: +$('#a-fish-speed').value, voiceName: fishVoices.find(v => v.id === $('#a-fish-voice').value)?.name || '' }
+    : { engine: 'piper', voice: $('#a-voice').value, speed: 1, voiceName: TTS_VOICES.find(v => v[0] === $('#a-voice').value)?.[1] || '' };
+  $('#a-tts-preview').onclick = async () => {
+    const text = $('#a-text').value.trim(); if (!text) return toast('Escribe lo que dirá la voz', 'error');
+    const b = $('#a-tts-preview'); b.disabled = true;
+    try { const v = await makeVoice(text, formVoiceCfg()); setProg(null); new Audio(URL.createObjectURL(v.blob)).play().catch(() => {}); }
+    catch (e) { setProg(null); toast('No se pudo generar la voz: ' + (e.message || e), 'error', 8000); }
+    finally { b.disabled = false; }
+  };
+  async function regenVoice(id) {
+    const it = items[id]; if (!it || !it.text) return toast('Escribe un texto primero', 'error');
+    const nid = newId();
+    try {
+      toast('🗣️ Generando voz…');
+      const v = await makeVoice(it.text, { engine: it.engine || 'piper', voice: it.voice, speed: num(it.speed, 1) });
+      const up = await upload(new File([v.blob], `voz.${v.ext}`, { type: v.mime }), nid);
+      setProg(null);
+      patch(id, { mediaId: up.mediaId ?? null, assetId: up.assetId ?? null, src: up.src ?? null, storagePath: up.storagePath ?? null, playing: false, offset: 0 });
+      toast('✔ Voz regenerada (pulsa ▶ para escucharla)', 'ok');
+    } catch (e) { setProg(null); toast('No se pudo generar la voz: ' + (e.message || e), 'error', 8000); }
+  }
 
   const readDataURL = (file, onProg) => new Promise((res, rej) => {
     const r = new FileReader();
@@ -1330,6 +1514,25 @@ async function bootMod() {
         font: $('#a-font').value, align: 'center', bold: false, stroke: true, strokeColor: '#000000', strokeWidth: 8,
         shadow: true, bgOn: false, bg: '#000000', bgAlpha: 0.6, ...(direct ? { x: 20, y: 40, w: 60, h: 20 } : waitSpot(60, 20))
       });
+    } else if (type === 'tts') {
+      const text = $('#a-text').value.trim(); if (!text) return toast('Escribe lo que dirá la voz', 'error');
+      const vc = formVoiceCfg();
+      if (vc.engine === 'fish' && !fishCfg.key) { $('#fish-settings').open = true; return toast('Pega tu API key de Fish Audio en ⚙️ Configurar Fish Audio', 'error'); }
+      busy = true; $('#a-submit').disabled = true;
+      try {
+        const v = await makeVoice(text, vc);
+        Object.assign(item, {
+          name: item.name || text.slice(0, 30), text, engine: vc.engine, voice: vc.voice, voiceName: vc.voiceName, speed: vc.speed, showText: $('#a-showtext').checked,
+          color: $('#a-color').value, fontSize: +$('#a-size').value || 80, font: $('#a-font').value, align: 'center', bold: false,
+          stroke: true, strokeColor: '#000000', strokeWidth: 8, shadow: true, bgOn: false, bg: '#000000', bgAlpha: 0.6,
+          muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: $('#a-autohide').checked, volume: 1, playing: direct, offset: 0,
+          ...(direct ? { x: 20, y: 40, w: 60, h: 20 } : waitSpot(60, 20))
+        });
+        Object.assign(item, await upload(new File([v.blob], `voz.${v.ext}`, { type: v.mime }), id));
+      } catch (err) {
+        busy = false; $('#a-submit').disabled = false; setProg(null);
+        return toast('No se pudo generar la voz: ' + (err.message || err), 'error', 7000);
+      }
     } else {
       if (!file && !url) return toast('Pega una URL o elige un archivo', 'error');
       if (file) type = typeFromMime(file.type) || type;

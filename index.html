@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Comic+Neue:wght@700&family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=24">
+  <link rel="stylesheet" href="style.css?v=26">
 </head>
 <body>
 
@@ -139,11 +139,12 @@
           <!-- Añadir -->
           <form id="add-form" action="javascript:void(0)" class="card space-y-3">
             <h2 class="font-semibold">➕ Añadir elemento</h2>
-            <div class="grid grid-cols-4 gap-1" id="type-tabs">
+            <div class="grid grid-cols-5 gap-1" id="type-tabs">
               <button type="button" data-type="video" class="tab">🎬 Video</button>
               <button type="button" data-type="image" class="tab">🖼️ Imagen</button>
               <button type="button" data-type="audio" class="tab">🔊 Audio</button>
               <button type="button" data-type="text" class="tab">🔤 Texto</button>
+              <button type="button" data-type="tts" class="tab" title="Voz con IA que lee tu texto">🗣️ Voz IA</button>
             </div>
 
             <div id="src-fields" class="space-y-2">
@@ -173,6 +174,52 @@
               </div>
             </div>
 
+            <div id="tts-fields" class="space-y-2" hidden>
+              <div class="grid grid-cols-2 gap-1">
+                <button type="button" data-engine="fish" class="tab" title="Tus voces clonadas o de la biblioteca de fish.audio">🐟 Fish Audio (tus voces)</button>
+                <button type="button" data-engine="piper" class="tab" title="Voces de stock, gratis, generadas en tu PC">💻 Piper (gratis, en tu PC)</button>
+              </div>
+
+              <div id="fish-box" class="space-y-2">
+                <div class="flex gap-2 items-end">
+                  <label class="lbl flex-1">Voz <select id="a-fish-voice" class="input py-1 mt-0.5"></select></label>
+                  <label class="lbl w-28">Velocidad <span id="a-fish-speed-v" class="text-zinc-300">1.00×</span>
+                    <input id="a-fish-speed" type="range" min="0.5" max="2" step="0.05" value="1" class="w-full accent-fuchsia-500 mt-1"></label>
+                </div>
+                <details id="fish-settings" class="rounded-lg border border-zinc-700 bg-zinc-900/60 p-2">
+                  <summary class="cursor-pointer text-xs font-semibold text-zinc-300">⚙️ Configurar Fish Audio <span id="fish-state" class="ml-1"></span></summary>
+                  <div class="space-y-2 mt-2">
+                    <label class="lbl">API key (se guarda solo en este navegador)
+                      <div class="flex gap-1 mt-0.5"><input id="fish-key" type="password" autocomplete="off" placeholder="Pega tu API key de fish.audio" class="input py-1 flex-1"><button type="button" id="fish-key-show" class="btn btn-xs">👁</button></div>
+                    </label>
+                    <label class="lbl">Modelo <select id="fish-model" class="input py-1 mt-0.5"></select></label>
+                    <div class="text-[11px] text-zinc-400 font-semibold pt-1">Mis voces (las ven todos los mods de esta sala)</div>
+                    <div id="fish-list" class="space-y-1"></div>
+                    <div class="grid grid-cols-[1fr_1fr_auto] gap-1">
+                      <input id="fish-new-name" placeholder="Nombre (ej. Narrador)" maxlength="40" class="input py-1">
+                      <input id="fish-new-id" placeholder="ID o URL de la voz" class="input py-1">
+                      <button type="button" id="fish-add" class="btn btn-xs">➕ Añadir</button>
+                    </div>
+                    <button type="button" id="fish-load" class="btn btn-xs w-full">📥 Cargar mis voces de fish.audio</button>
+                    <details class="text-[11px] text-zinc-400">
+                      <summary class="cursor-pointer">¿No conecta? (intermediario gratuito)</summary>
+                      <p class="mt-1">Si sale "el navegador bloqueó la conexión", crea el intermediario gratis con <b>fish-proxy-worker.js</b> (instrucciones en el README) y pega aquí su URL:</p>
+                      <input id="fish-proxy" placeholder="https://fish-proxy.tu-usuario.workers.dev" class="input py-1 mt-1">
+                    </details>
+                  </div>
+                </details>
+              </div>
+
+              <div id="piper-box" class="space-y-2" hidden>
+                <label class="lbl">Voz de stock <select id="a-voice" class="input py-1 mt-0.5"></select></label>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button type="button" id="a-tts-preview" class="btn" title="Escúchala tú antes de añadirla">▶ Probar voz</button>
+                <label class="chk text-xs text-zinc-300"><input type="checkbox" id="a-showtext"> Mostrar también el texto en pantalla</label>
+              </div>
+              <p id="a-tts-status" class="text-[11px] text-zinc-500"></p>
+            </div>
             <input id="a-name" placeholder="Nombre (opcional)" maxlength="60" class="input">
             <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
               <label class="chk" title="Si no, aparece en la zona de espera y tú lo arrastras a la escena"><input type="checkbox" id="a-direct"> Poner directo en la escena</label>
@@ -206,6 +253,6 @@
   </div>
 
   <div id="toast-wrap"></div>
-  <script type="module" src="app.js?v=24"></script>
+  <script type="module" src="app.js?v=26"></script>
 </body>
 </html>

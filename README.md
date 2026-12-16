@@ -10,6 +10,8 @@ Envía memes, videos, imágenes/GIFs, audios y textos al OBS del streamer, y con
 | `app.js` | Lógica: Firebase, sincronización, drag & resize, panel |
 | `config.js` | **El único archivo que editas**: tus credenciales de Firebase |
 | `database.rules.json` | Reglas de seguridad (solo quien tiene la clave edita) |
+| `lib/piper/` | Motor de voz IA (Piper TTS, MIT) — súbelo con la carpeta |
+| `fish-proxy-worker.js` | (Opcional) intermediario gratuito para Fish Audio en Cloudflare Workers |
 
 ---
 
@@ -47,12 +49,37 @@ la página de Realtime Database.
 
 - **Lienzo:** arrastra para mover y usa las esquinas para redimensionar. Las imágenes y los videos mantienen su proporción
   (con `Shift` el tamaño es libre). El imán se pega a los bordes y al centro (`Alt` lo desactiva).
-- **Escena + zona de espera (como OBS):** el rectángulo rojo es la escena del streamer, y la zona gris de alrededor (sobre todo la de la izquierda) es tu **zona de espera**.
-  Todo lo que añades aparece primero en la zona de espera: **el streamer no lo ve ni lo escucha**. Ahí puedes probarlo (▶ con 🎧 Escuchar).
-  Cuando quieras, **arrástralo dentro del rectángulo** y saldrá en el stream (los videos y audios arrancan desde el inicio al entrar).
-  Ya adentro lo mueves, cambias de tamaño, silencias, etc. Para sacarlo, arrástralo fuera o usa ↩️ en Capas.
-  Si marcas *Poner directo en la escena*, lo nuevo aparece ya dentro.
-- **✨ Fundido:** con la casilla activada, todo lo que muestras u ocultas aparece y desaparece suavemente en OBS.
+- **Tres áreas (como OBS):**
+  - **Escena** (rectángulo rojo): lo que ve el streamer.
+  - **Zona de espera** (columna izquierda): se ordena sola y sin encimarse. **Ver espera: 🔲 Iconos** muestra miniaturas
+    iguales (su tamaño real no cambia; edítalo con W/H en Propiedades). **📐 Tamaño real** muestra cada uno con su tamaño
+    y permite redimensionarlo ahí mismo con las esquinas.
+  - **Zona libre** (el resto del área gris): lo que sueltas ahí **se queda donde lo pusiste**; el streamer no lo ve.
+  - Lo nuevo entra a la zona de espera (o directo a la escena si marcas la opción).
+  - **↩️ Regresar a la espera** (en Capas o en Propiedades) lo devuelve a la cola con sus últimas dimensiones.
+  - Al soltar manda el centro: dentro del rectángulo = escena · en la columna izquierda = espera · en otro lado = zona libre.
+  - Lo **oculto** (🚫) dentro de la escena o en la zona libre se ve tenue con la etiqueta OCULTO; en la espera no se dibuja.
+- **Mover la escena:** arrastra la **pestaña roja** que está encima del rectángulo para ubicar la escena donde quieras en el área de trabajo (solo cambia tu vista: sigue siendo 1920×1080 y el stream no cambia). **📍 Fijar** la bloquea; doble clic en la pestaña la devuelve a su lugar.
+- **Línea divisoria movible:** la línea punteada con la manija ⋮ entre la zona de espera y el resto se arrastra para hacer la espera más ancha o angosta (se recuerda).
+- **Área de trabajo con scroll y zoom (como OBS):** alrededor de la escena hay mucho espacio libre. La escena del streamer sigue siendo 1920×1080.
+  `Ctrl + rueda` = zoom hacia el cursor · rueda = scroll vertical · `Shift + rueda` = horizontal · arrastrar el fondo = moverte ·
+  botones − / + / **Ajustar** / 50%. Si arrastras un elemento cerca del borde, la vista se desplaza sola.
+- **Panel ajustable con el mouse:** la **barrita de abajo del área de trabajo** cambia su altura.
+  El **divisor** entre la escena y Capas se arrastra para cambiar su ancho; con ◀▶ o doble clic contraes/expandes Capas. Se recuerda al recargar.
+- **Rotar y espejo:** al seleccionar un elemento aparece un **círculo ⟳ arriba**: arrástralo para girar (`Shift` = de 15° en 15°, se pega solo a 0°/90°/180°).
+  Debajo aparece una barrita con **⇋ espejo horizontal**, **⇵ espejo vertical** y **0°** (quitar rotación). También en Propiedades.
+- **🗣️ Voz IA (texto a voz):** pestaña nueva en *Añadir elemento*, con dos motores:
+  - **🐟 Fish Audio (tus voces):** voces clonadas o de la biblioteca de fish.audio.
+    1. Crea una cuenta en fish.audio, crea/clona tu voz (sube 15–60 s de audio limpio, **con permiso del dueño de la voz**).
+    2. Copia el **ID de la voz** (está en la URL de la voz o con el botón de copiar) y tu **API key** (sección API/desarrolladores).
+    3. En LiveDrop → Voz IA → **⚙️ Configurar Fish Audio**: pega la API key (se guarda SOLO en tu navegador) y añade tus voces
+       con nombre + ID (o la URL), o pulsa **📥 Cargar mis voces**. La lista de voces la ven todos los mods de la sala; la key no.
+    4. Modelo recomendado: **S3 Pro · gratis**. Velocidad de 0.5× a 2×.
+    - **¿Sale "el navegador bloqueó la conexión"?** Crea el intermediario gratis con `fish-proxy-worker.js`
+      (instrucciones dentro del archivo: Cloudflare → Workers → pegar → Deploy) y pega su URL en "¿No conecta?".
+  - **💻 Piper (gratis, en tu PC):** voces de stock que se generan en tu computadora (se descargan una vez, 20–120 MB).
+  - Escribes el texto, **▶ Probar voz**, y **Añadir**. Se comporta como un audio; con *Mostrar el texto* también se ve como subtítulo.
+    En Propiedades puedes cambiar texto, voz o velocidad y pulsar **🔄 Regenerar voz**.
 - **Deshacer / Rehacer:** `Ctrl+Z` y `Ctrl+Y` (o los botones ↶ ↷), también después de borrar algo o meterlo a la escena.
 - **Atajos:** flechas para mover (`Shift` ×10) · `H` mostrar/ocultar · `Supr` eliminar · `Ctrl+D` duplicar · `Esc` dos veces oculta TODO (botón de pánico).
 - **Al terminar, volver a la espera:** cuando un meme termina, se desvanece y regresa solo a la zona de espera.
