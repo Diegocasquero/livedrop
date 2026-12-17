@@ -92,6 +92,7 @@ la página de Realtime Database.
   Los links de Discord CDN caducan.
 - **Subir archivos locales:** en modo gratuito se guardan dentro de Realtime Database (máx. ~7 MB por archivo;
   la capa gratuita incluye 1 GB guardado). Para archivos más grandes, usa una URL directa o Firebase Storage.
+- **Ahorro de descargas:** cada PC (panel o OBS) guarda en su caché los archivos subidos y los descarga **una sola vez**, aunque se recargue. Las descargas van de una en una y primero lo que está en la escena. El plan gratis de Firebase incluye 10 GB/mes de descargas: revisa *Realtime Database → Uso* de vez en cuando y borra los memes que ya no uses.
 - **Firebase Storage (opcional):** desde 2024 exige el plan **Blaze** (pide tarjeta, aunque mantiene una capa sin costo).
   Si lo activas, pon `USE_FIREBASE_STORAGE = true` en `config.js` y usa estas reglas de Storage:
 

@@ -33,9 +33,10 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
-const START_GRACE = 2.5;       // al EMPEZAR desde 0, un retraso de red menor a esto no recorta el inicio (se reproduce desde 0 un poco tarde)
+const START_GRACE = 2.5;
+const LOAD_GRACE = 30;         // si el archivo aún se está descargando, se espera hasta esto para empezar desde 0       // al EMPEZAR desde 0, un retraso de red menor a esto no recorta el inicio (se reproduce desde 0 un poco tarde)
 // Animaciones (se guardan por sala en rooms/{sala}/settings)
 const FX_DEFAULT = { mode: 'move', ms: 800, fade: true, fadeMs: 350 };
 const EASE = 'cubic-bezier(.22,.8,.24,1)';
@@ -183,18 +184,90 @@ function initFirebase() {
 }
 const now = () => Date.now() + serverOffset;
 
-/* Resuelve la fuente real de un elemento (URL directa o archivo guardado en la DB) */
-const mediaCache = new Map();
-function resolveSrc(it) {
-  if (!it.mediaId) return Promise.resolve(it.src || '');
-  if (!mediaCache.has(it.mediaId)) {
-    mediaCache.set(it.mediaId, get(ref(db, rp(`media/${it.mediaId}`))).then(async snap => {
-      const data = snap.val(); if (!data) return '';
-      try { return URL.createObjectURL(await (await fetch(data)).blob()); } catch { return data; }
-    }).catch(() => ''));
-  }
-  return mediaCache.get(it.mediaId);
+/* ---------- Archivos subidos (guardados dentro de la DB) ----------
+ * Para no gastar la cuota de descargas de Firebase (10 GB/mes en el plan gratis):
+ *  1) cada archivo se guarda en la caché del navegador (IndexedDB) y se descarga UNA sola vez por PC,
+ *     aunque el panel o el OBS se recarguen mil veces;
+ *  2) las descargas van de una en una y primero lo que está en la escena (una voz nueva no espera
+ *     detrás de 50 MB de memes que están en la zona de espera). */
+const MEDIA_CACHE_MAX = 500 * 1024 * 1024;   // tope de la caché local (se borran los más viejos)
+let idbP = null;
+function idb() {
+  if (!idbP) idbP = new Promise(res => {
+    try {
+      const rq = indexedDB.open('livedrop-media', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('m');
+      rq.onsuccess = () => res(rq.result);
+      rq.onerror = rq.onblocked = () => res(null);
+    } catch { res(null); }
+  });
+  return idbP;
 }
+async function idbDo(mode, fn) {
+  const d = await idb(); if (!d) return null;
+  return new Promise(res => {
+    try {
+      const tx = d.transaction('m', mode), st = tx.objectStore('m');
+      const r = fn(st); let out = null;
+      if (r) r.onsuccess = () => { out = r.result; };
+      tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => res(null);
+    } catch { res(null); }
+  });
+}
+const cacheGet = id => idbDo('readonly', st => st.get(id));
+const cachePut = (id, blob) => idbDo('readwrite', st => st.put({ blob, size: blob.size, at: Date.now() }, id)).then(pruneCache);
+const cacheTouch = (id, rec) => idbDo('readwrite', st => st.put({ ...rec, at: Date.now() }, id));
+async function pruneCache() {
+  const all = await idbDo('readonly', st => st.getAll()); const keys = await idbDo('readonly', st => st.getAllKeys());
+  if (!all || !keys) return;
+  let total = all.reduce((a, r) => a + (r?.size || 0), 0); if (total <= MEDIA_CACHE_MAX) return;
+  const order = keys.map((k, i) => [k, all[i]]).sort((a, b) => (a[1]?.at || 0) - (b[1]?.at || 0));
+  await idbDo('readwrite', st => { for (const [k, r] of order) { if (total <= MEDIA_CACHE_MAX * 0.8) break; st.delete(k); total -= r?.size || 0; } return null; });
+}
+async function dataToBlob(data) {
+  try { return await (await fetch(data)).blob(); } catch {}
+  const m = /^data:([^;,]*)(;base64)?,(.*)$/s.exec(data || ''); if (!m) return null;
+  const bin = m[2] ? atob(m[3]) : decodeURIComponent(m[3]); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Blob([u], { type: m[1] || 'application/octet-stream' });
+}
+const mediaCache = new Map();     // mediaId -> { p: Promise<url>, prio, state: 'cache'|'queued'|'loading'|'done', go }
+const dlQueue = [];
+let dlBusy = 0;
+function pumpDownloads() {
+  while (dlBusy < 2 && dlQueue.length) {
+    dlQueue.sort((a, b) => b.prio - a.prio);
+    const e = dlQueue.shift(); dlBusy++; e.state = 'loading';
+    e.go().finally(() => { dlBusy--; pumpDownloads(); });
+  }
+}
+function resolveSrc(it, prio = 0) {
+  if (!it.mediaId) return Promise.resolve(it.src || '');
+  const id = it.mediaId;
+  let e = mediaCache.get(id);
+  if (!e) {
+    e = { prio, state: 'cache' };
+    e.p = new Promise(resolve => {
+      e.go = async () => {
+        try {
+          const snap = await get(ref(db, rp(`media/${id}`)));
+          const blob = await dataToBlob(snap.val());
+          if (!blob) return resolve('');
+          cachePut(id, blob);
+          resolve(URL.createObjectURL(blob));
+        } catch { resolve(''); mediaCache.delete(id); }   // si falló, se reintenta la próxima vez
+        finally { e.state = 'done'; }
+      };
+      cacheGet(id).then(rec => {
+        if (rec?.blob) { e.state = 'done'; cacheTouch(id, rec); return resolve(URL.createObjectURL(rec.blob)); }
+        e.state = 'queued'; dlQueue.push(e); pumpDownloads();
+      });
+    });
+    mediaCache.set(id, e);
+  } else if (prio > e.prio) e.prio = prio;           // si ya está en la cola, sube de prioridad
+  return e.p;
+}
+function bumpMedia(it, prio) { const e = it.mediaId && mediaCache.get(it.mediaId); if (e && prio > e.prio) e.prio = prio; }
 const srcKey = it => it.mediaId ? `m:${it.mediaId}` : `u:${it.src || ''}`;
 
 /* Posición (segundos) en la que DEBE estar un video/audio ahora mismo */
@@ -258,6 +331,7 @@ class Stage {
       this.apply(n, it, T);
     }
   }
+  prioOf(it) { return inCanvas(it) ? 2 : (this.interactive ? 1 : 0); }   // primero lo que está en escena
   create(id, it) {
     const wrap = document.createElement('div');
     wrap.className = `item item-${it.type}`; wrap.dataset.id = id;
@@ -266,7 +340,7 @@ class Stage {
       const img = document.createElement('img');
       img.className = 'media'; img.draggable = false; img.alt = '';
       n.media = img; wrap.append(img);
-      resolveSrc(it).then(u => { if (this.nodes.get(id) === n) img.src = u; });
+      resolveSrc(it, this.prioOf(it)).then(u => { if (this.nodes.get(id) === n) img.src = u; });
     } else if (isMedia(it.type)) {
       const m = document.createElement(it.type === 'video' ? 'video' : 'audio');
       m.className = 'media'; m.preload = 'auto'; m.playsInline = true; m.muted = true;
@@ -278,7 +352,7 @@ class Stage {
         n.chip = document.createElement('div'); n.chip.className = 'audio-chip'; wrap.append(n.chip);
       }
       if (it.type === 'tts') { n.textEl = document.createElement('div'); n.textEl.className = 'text-content'; wrap.append(n.textEl); }
-      resolveSrc(it).then(u => { if (this.nodes.get(id) === n) { m.src = u; this.sync(id); } });
+      resolveSrc(it, this.prioOf(it)).then(u => { if (this.nodes.get(id) === n) { m.src = u; this.sync(id); } });
     } else {
       n.textEl = document.createElement('div'); n.textEl.className = 'text-content'; wrap.append(n.textEl);
     }
@@ -368,6 +442,7 @@ class Stage {
     }
     if (n.media && it.type !== 'audio' && it.type !== 'tts') n.media.style.objectFit = it.fit;
     if (n.textEl) this.applyText(n, it);
+    bumpMedia(it, this.prioOf(it));
     if (isMedia(n.type)) this.sync(n.id);
   }
   applyText(n, it) {
@@ -403,6 +478,9 @@ class Stage {
     m.volume = it.volume;
     const wantMuted = !!(this.opts.forceMute?.() || it.muted || audioLocked);
     if (m.muted !== wantMuted) m.muted = wantMuted;
+    // clave de "esta reproducción": si cambió y empezó desde 0 hace poco, hay periodo de gracia (ver abajo)
+    const key = `${it.startAt}:${it.offset || 0}:${it.playing ? 1 : 0}`;
+    if (n.playKey !== key) { n.playKey = key; n.shift = 0; n.grace = !(it.offset > 0) && mediaTime(it, null) < START_GRACE; }
     if (!m.getAttribute('src')) return;
     const dur = isFinite(m.duration) && m.duration > 0 ? m.duration : null;
     const target = mediaTime(it, dur);
@@ -416,11 +494,11 @@ class Stage {
     // Inicio sin recortes: la orden "play" llega con algo de retraso (red, reloj del otro mod, carga del archivo).
     // Si empezó desde 0 hace poco, en vez de saltar adelante (y comerse el inicio) se reproduce desde 0
     // y se recuerda ese retraso ("shift") para que la corrección de desfase no lo vuelva a recortar.
-    const key = `${it.startAt}:${it.offset || 0}`;
-    if (n.playKey !== key) { n.playKey = key; n.shift = 0; n.grace = !(it.offset > 0); }
+    // Si el archivo todavía se está descargando, se sigue esperando (hasta LOAD_GRACE) para empezar desde 0.
     if (n.grace) {
       const raw = mediaTime(it, null);
-      if (raw < START_GRACE && m.currentTime < 0.3) n.shift = Math.max(0, raw - m.currentTime);
+      const loading = m.readyState < 3;
+      if (m.currentTime < 0.3 && (raw < START_GRACE || (loading && raw < LOAD_GRACE))) n.shift = Math.max(0, raw - m.currentTime);
       else n.grace = false;
     }
     let want = target;
@@ -1220,7 +1298,7 @@ async function bootMod() {
     }
     for (const [id, it] of Object.entries(scenes.items)) {
       if (!isMedia(it.type)) continue;
-      if (it.autoHide && it.type !== 'tts' && it.visible && it.playing && inCanvas(it) && isEnded(it, S.items.duration(id))) {
+      if (it.autoHide && it.type !== 'tts' && it.visible && it.playing && inCanvas(it) && isEnded(it, S.items.duration(id)) && mediaTime(it, null) >= S.items.duration(id) + 0.8) {   // margen: el OBS pudo empezar un poco tarde
         if (!autoHidden.has(id)) {
           autoHidden.add(id);
           write('items', id, { visible: false, playing: false, offset: 0 });               // se desvanece en OBS…
@@ -1486,7 +1564,8 @@ async function bootMod() {
     setProg(0.75);
     await set(ref(db, rp(`mediaIndex/${id}`)), { kind: 'inline', size: file.size, at: now() });
     await set(ref(db, rp(`media/${id}`)), data);
-    mediaCache.set(id, Promise.resolve(URL.createObjectURL(file)));   // el preview no necesita re-descargarlo
+    mediaCache.set(id, { p: Promise.resolve(URL.createObjectURL(file)), prio: 2, state: 'done' });   // el preview no necesita re-descargarlo
+    cachePut(id, file);                                                // y queda en la caché de esta PC
     return { mediaId: id, assetId: id };
   }
   async function uploadStorage(file, id) {
