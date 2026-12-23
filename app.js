@@ -33,7 +33,9 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 30;
+const APP_VERSION = 32;
+const MAX_TTS_VOL = 2;         // las voces IA pueden subir hasta 200%
+const TTS_DEFAULT_VOL = 1.15;  // y empiezan en 115%
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
 const START_GRACE = 2.5;
 const LOAD_GRACE = 30;         // si el archivo aún se está descargando, se espera hasta esto para empezar desde 0       // al EMPEZAR desde 0, un retraso de red menor a esto no recorta el inicio (se reproduce desde 0 un poco tarde)
@@ -91,7 +93,7 @@ function norm(v) {
   return {
     ...v,
     x: num(v.x, 35), y: num(v.y, 35), w: num(v.w, 30), h: num(v.h, 30), z: num(v.z, 0),
-    opacity: clamp(num(v.opacity, 1), 0, 1), volume: clamp(num(v.volume, 1), 0, 1),
+    opacity: clamp(num(v.opacity, 1), 0, 1), volume: clamp(num(v.volume, 1), 0, v.type === 'tts' ? MAX_TTS_VOL : 1),
     visible: v.visible !== false, muted: !!v.muted, loop: !!v.loop, playing: !!v.playing, hold: !!v.hold,
     offset: num(v.offset, 0), startAt: num(v.startAt, 0), fit: v.fit || 'contain',
     fontSize: num(v.fontSize, 80), strokeWidth: num(v.strokeWidth, 6), bgAlpha: clamp(num(v.bgAlpha, 0.6), 0, 1)
@@ -291,7 +293,29 @@ function safePlay(m) {
     }
   });
 }
-function unlockAudio() { if (!audioLocked) return; audioLocked = false; lockListeners.forEach(f => f(false)); }
+function unlockAudio() { boostCtx(); if (!audioLocked) return; audioLocked = false; lockListeners.forEach(f => f(false)); }
+
+/* Volumen por encima de 100% (voces IA, hasta 200%). El <audio> solo llega hasta 100%, así que se pasa por
+ * Web Audio (GainNode). Solo se conecta si el AudioContext está activo: si el navegador lo bloquea
+ * (p. ej. sin clic), la voz suena al 100% en vez de quedarse muda. */
+let actx = null;
+function boostCtx() {
+  try {
+    if (!actx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; actx = new C(); }
+    if (actx.state !== 'running') actx.resume().catch(() => {});
+  } catch { actx = null; }
+  return actx;
+}
+function applyVolume(n, m, vol) {
+  if (vol > 1 && !n.gain) {
+    const c = boostCtx();
+    if (c && c.state === 'running') {
+      try { const src = c.createMediaElementSource(m); n.gain = c.createGain(); src.connect(n.gain).connect(c.destination); } catch { n.gain = null; }
+    }
+  }
+  if (n.gain) { m.volume = 1; n.gain.gain.value = vol; }
+  else m.volume = Math.min(1, vol);
+}
 document.addEventListener('pointerdown', unlockAudio, true);
 document.addEventListener('keydown', unlockAudio, true);
 
@@ -475,7 +499,7 @@ class Stage {
     if (!n || !it || !n.media || !n.media.play) return;
     const m = n.media;
     m.loop = it.loop;
-    m.volume = it.volume;
+    applyVolume(n, m, it.volume);                       // voces IA pueden ir hasta 200%
     const wantMuted = !!(this.opts.forceMute?.() || it.muted || audioLocked);
     if (m.muted !== wantMuted) m.muted = wantMuted;
     // clave de "esta reproducción": si cambió y empezó desde 0 hace poco, hay periodo de gracia (ver abajo)
@@ -1255,6 +1279,8 @@ async function bootMod() {
     const mu = $('[data-act=mute]', row);
     mu.textContent = it.muted ? '🔇' : '🔊'; mu.className = 'ib ' + (it.muted ? 'bad' : '');
     const vol = $('[data-act=volume]', row);
+    vol.max = it.type === 'tts' ? MAX_TTS_VOL * 100 : 100;
+    vol.title = it.type === 'tts' ? 'Volumen (las voces IA llegan hasta 200%)' : 'Volumen';
     if (document.activeElement !== vol) vol.value = Math.round(it.volume * 100);
     $('.vol-label', row).textContent = Math.round(it.volume * 100) + '%';
   }
@@ -1625,7 +1651,7 @@ async function bootMod() {
           name: item.name || text.slice(0, 30), text, engine: vc.engine, voice: vc.voice, voiceName: vc.voiceName, speed: vc.speed, showText: $('#a-showtext').checked,
           color: $('#a-color').value, fontSize: +$('#a-size').value || 80, font: $('#a-font').value, align: 'center', bold: false,
           stroke: true, strokeColor: '#000000', strokeWidth: 8, shadow: true, bgOn: false, bg: '#000000', bgAlpha: 0.6,
-          muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: false, hold: $('#a-hold').checked, volume: 1, playing: direct && !$('#a-hold').checked, offset: 0,
+          muted: $('#a-muted').checked, loop: $('#a-loop').checked, autoHide: false, hold: $('#a-hold').checked, volume: TTS_DEFAULT_VOL, playing: direct && !$('#a-hold').checked, offset: 0,
           ...(direct ? { x: 20, y: 40, w: 60, h: 20 } : waitSpot(60, 20))
         });
         Object.assign(item, await upload(new File([v.blob], `voz.${v.ext}`, { type: v.mime }), id));
