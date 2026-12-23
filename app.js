@@ -33,7 +33,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 const MAX_TTS_VOL = 2;         // las voces IA pueden subir hasta 200%
 const TTS_DEFAULT_VOL = 1.15;  // y empiezan en 115%
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
@@ -352,6 +352,10 @@ class Stage {
       let n = this.nodes.get(id);
       if (n && (n.type !== it.type || n.srcKey !== srcKey(it))) { this.destroy(id); n = null; }
       if (!n) n = this.create(id, it);
+      // Rendimiento: si nada de este elemento cambió (datos, hueco en la espera, zoom, selección), no se toca su DOM.
+      const sig = JSON.stringify(it) + '|' + JSON.stringify(this.opts.layout?.(id) || 0) + '|' + this.scale + '|' + (this.opts.selected?.() === id);
+      if (n.sig === sig && !n.fresh) continue;
+      n.sig = sig;
       this.apply(n, it, T);
     }
   }
@@ -475,7 +479,7 @@ class Stage {
     const lay = this.opts.layout?.(n.id);
     const mini = lay ? Math.min(1, lay.w / (it.fw || it.w)) : 1;
     const s = this.scale * mini, t = n.textEl;
-    t.textContent = it.text || '';
+    if (t.textContent !== (it.text || '')) t.textContent = it.text || '';
     t.style.color = it.color || '#ffffff';
     t.style.fontSize = `${it.fontSize * s}px`;
     t.style.fontFamily = FONTS[it.font] || FONTS.anton;
@@ -962,20 +966,28 @@ async function bootMod() {
   }
 
   /* ---------------- arrastrar y redimensionar ---------------- */
+  let panelsDirty = false;
+  function flushPanels() { if (panelsDirty && !drag) { panelsDirty = false; renderLayers(); renderProps(); } }
   const sendGeom = throttle((sc, id, g) => write(sc, id, g), 45);
-  const clearGuides = () => $$('.guide').forEach(g => g.remove());
+  const clearGuides = () => { guideKey = ''; $$('.guide').forEach(g => g.remove()); };
   const addGuide = (el, dir, pct) => {
     const g = document.createElement('div'); g.className = `guide ${dir}`;
     g.style[dir === 'v' ? 'left' : 'top'] = pct >= 100 ? 'calc(100% - 1px)' : pct + '%';
     el.append(g);
   };
+  let guideKey = '';
   function snapMove(g, rect, el) {
-    clearGuides();
     const tx = 8 / rect.width * 100, ty = 8 / rect.height * 100;
+    let gv = null, gh = null;
     for (const [line, pos] of [[0, g.x], [50, g.x + g.w / 2], [100, g.x + g.w]])
-      if (Math.abs(pos - line) < tx) { g.x += line - pos; addGuide(el, 'v', line); break; }
+      if (Math.abs(pos - line) < tx) { g.x += line - pos; gv = line; break; }
     for (const [line, pos] of [[0, g.y], [50, g.y + g.h / 2], [100, g.y + g.h]])
-      if (Math.abs(pos - line) < ty) { g.y += line - pos; addGuide(el, 'h', line); break; }
+      if (Math.abs(pos - line) < ty) { g.y += line - pos; gh = line; break; }
+    const k = `${gv}|${gh}`;
+    if (k === guideKey && $('.guide')) return;       // mismas guías: no se toca el DOM
+    clearGuides(); guideKey = k;
+    if (gv !== null) addGuide(el, 'v', gv);
+    if (gh !== null) addGuide(el, 'h', gh);
   }
   // Redimensionar respetando la rotación: la esquina opuesta queda fija en pantalla.
   function resizeGeom(s, h, dx, dy, keep, rotDeg = 0, W = 1920, H = 1080) {
@@ -1030,7 +1042,13 @@ async function bootMod() {
     if (lastPtr.clientY < r.top + m) vy = -sp; else if (lastPtr.clientY > r.bottom - m) vy = sp;
     if (vx || vy) { wsEl.scrollLeft += vx; wsEl.scrollTop += vy; onDragMove(lastPtr); autoT = requestAnimationFrame(autoScroll); }
   };
-  window.addEventListener('pointermove', e => { if (!drag) return; lastPtr = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, shiftKey: e.shiftKey }; onDragMove(lastPtr); if (!autoT) autoT = requestAnimationFrame(autoScroll); });
+  // Rendimiento: el ratón puede mandar cientos de eventos por segundo; se procesa como mucho uno por fotograma.
+  let moveRAF = 0;
+  window.addEventListener('pointermove', e => {
+    if (!drag) return;
+    lastPtr = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, shiftKey: e.shiftKey };
+    if (!moveRAF) moveRAF = requestAnimationFrame(() => { moveRAF = 0; onDragMove(lastPtr); if (!autoT) autoT = requestAnimationFrame(autoScroll); });
+  });
   function onDragMove(e) {
     if (!drag) return;
     if (drag.mode === 'rot') {
@@ -1081,7 +1099,10 @@ async function bootMod() {
   }
   const endDrag = () => {
     if (!drag) return;
+    if (moveRAF) { cancelAnimationFrame(moveRAF); moveRAF = 0; if (lastPtr) onDragMove(lastPtr); }   // último movimiento pendiente
     const d = drag; drag = null; clearGuides(); d.el.classList.remove('drop-hint');
+    setTimeout(flushPanels, 0);
+    const dn = S[d.scene].nodes.get(d.id); if (dn) dn.sig = null;     // se movió "a mano": que el próximo render lo recoloque
     if (d.mode === 'rot') { if (d.rot !== null) write(d.scene, d.id, { rot: d.rot }); renderProps(); return; }
     if (!d.g) return;
     const it = items[d.id];
@@ -1733,7 +1754,7 @@ async function bootMod() {
     if (sc === target) { items = n; if (sel && !items[sel]) sel = null; }
     if (sc === 'items') computeLayout();
     S[sc].render(n, num(raw[sc]._fx?.at, 0));
-    if (sc === target) { renderLayers(); renderProps(); }
+    if (sc === target) { if (drag) panelsDirty = true; else { renderLayers(); renderProps(); } }
   }, errToast);
 
   setTimeout(gcMedia, 3000);
