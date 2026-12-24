@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Comic+Neue:wght@700&family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=38">
+  <link rel="stylesheet" href="style.css?v=39">
 </head>
 <body>
 
@@ -105,6 +105,15 @@
                 <input type="checkbox" id="monitor-audio" class="accent-fuchsia-500"> 🎧 Escuchar
               </label>
             </div>
+          </div>
+          <div class="wait-tabs" id="wait-tabs" title="Qué formatos se ven en la zona de espera (solo en tu panel)">
+            <span class="text-xs text-zinc-500 mr-1">En espera:</span>
+            <button type="button" class="btn btn-xs" data-wfilter="all">Todo <span class="wf-n">0</span></button>
+            <button type="button" class="btn btn-xs" data-wfilter="video">🎬 Videos <span class="wf-n">0</span></button>
+            <button type="button" class="btn btn-xs" data-wfilter="image">🖼️ Imágenes <span class="wf-n">0</span></button>
+            <button type="button" class="btn btn-xs" data-wfilter="audio">🔊 Audios <span class="wf-n">0</span></button>
+            <button type="button" class="btn btn-xs" data-wfilter="tts">🗣️ Voces IA <span class="wf-n">0</span></button>
+            <button type="button" class="btn btn-xs" data-wfilter="text">🔤 Textos <span class="wf-n">0</span></button>
           </div>
           <div id="workspace" class="workspace">
             <div id="board" class="board">
@@ -255,6 +264,6 @@
   </div>
 
   <div id="toast-wrap"></div>
-  <script type="module" src="app.js?v=38"></script>
+  <script type="module" src="app.js?v=39"></script>
 </body>
 </html>

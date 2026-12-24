@@ -33,7 +33,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 const MAX_TTS_VOL = 2;         // las voces IA pueden subir hasta 200%
 const TTS_DEFAULT_VOL = 1.15;  // y empiezan en 115%
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
@@ -415,7 +415,8 @@ class Stage {
   apply(n, it, T = { geo: 0, fade: 0 }) {
     const w = n.wrap;
     const geoTr = T.geo ? ['left', 'top', 'width', 'height', 'transform'].map(p => `${p} ${T.geo}ms ${EASE}`) : [];
-    const lay = this.opts.layout?.(n.id);       // panel: la zona de espera se dibuja en cuadrícula local
+    let lay = this.opts.layout?.(n.id);         // panel: la zona de espera se dibuja en cuadrícula local
+    const filteredOut = !!lay?.hide; if (filteredOut) lay = null;   // en espera pero de otra pestaña (cinta de formatos)
     const setGeom = () => {
       if (this.opts.isDragging?.(n.id)) return;
       const gm = lay || it;
@@ -441,6 +442,7 @@ class Stage {
       w.classList.toggle('off-canvas', it.visible && !inCanvas(it));
       w.classList.toggle('free', it.visible && !inCanvas(it) && !waiting); // en la zona libre
       w.classList.toggle('is-wait', it.visible && waiting);
+      w.classList.toggle('wait-filtered', filteredOut);
       w.title = it.name || '';
       w.classList.toggle('selected', this.opts.selected?.() === n.id);
       n.label.textContent = it.name || it.type;
@@ -476,7 +478,7 @@ class Stage {
   applyText(n, it) {
     if (!it || !n.textEl) return;
     // en la zona de espera el texto se ve en miniatura (proporcional a su tamaño real)
-    const lay = this.opts.layout?.(n.id);
+    let lay = this.opts.layout?.(n.id); if (lay?.hide) lay = null;
     const mini = lay ? Math.min(1, lay.w / (it.fw || it.w)) : 1;
     const s = this.scale * mini, t = n.textEl;
     if (t.textContent !== (it.text || '')) t.textContent = it.text || '';
@@ -834,10 +836,28 @@ async function bootMod() {
     $$('[data-wview]').forEach(b => b.classList.toggle('active', b.dataset.wview === v));
     relayout();
   }
-  const waitList = exceptId => Object.entries(items).filter(([id, i]) => id !== exceptId && i.visible && isWait(i)).sort((a, b) => woOf(a[1]) - woOf(b[1]));
+  // Cinta de formatos de la zona de espera: cada mod elige qué ver (solo en su panel)
+  const WAIT_TABS = [['all', 'Todo'], ['video', '🎬 Videos'], ['image', '🖼️ Imágenes'], ['audio', '🔊 Audios'], ['tts', '🗣️ Voces IA'], ['text', '🔤 Textos']];
+  let waitFilter = 'all'; try { waitFilter = localStorage.getItem('livedrop-waitFilter') || 'all'; } catch {}
+  if (!WAIT_TABS.some(([k]) => k === waitFilter)) waitFilter = 'all';
+  const tabOf = t => WAIT_TABS.some(([k]) => k === t) ? t : 'image';
+  const passFilter = i => waitFilter === 'all' || tabOf(i.type) === waitFilter;
+  const waitAll = exceptId => Object.entries(items).filter(([id, i]) => id !== exceptId && i.visible && isWait(i)).sort((a, b) => woOf(a[1]) - woOf(b[1]));
+  const waitList = exceptId => waitAll(exceptId).filter(([, i]) => passFilter(i));
+  let prevWait = null, gotItems = false;
   function computeLayout() {
-    const { out, bottom } = pack(waitList().map(([id, i]) => [id, realSize(i)]));
+    const all = waitAll();
+    const { out, bottom } = pack(all.filter(([, i]) => passFilter(i)).map(([id, i]) => [id, realSize(i)]));
     layoutMap = new Map(out);
+    for (const [id, i] of all) if (!passFilter(i)) layoutMap.set(id, { hide: true });   // de otra pestaña: no se dibuja
+    // contadores de la cinta + aviso si algo entró a la espera en una pestaña que no estás viendo
+    const counts = { all: all.length }; for (const [, i] of all) counts[tabOf(i.type)] = (counts[tabOf(i.type)] || 0) + 1;
+    $$('[data-wfilter]').forEach(b => { b.querySelector('.wf-n').textContent = counts[b.dataset.wfilter] || 0; b.classList.toggle('wf-empty', !counts[b.dataset.wfilter]); });
+    if (gotItems && prevWait) for (const [id, i] of all) if (!prevWait.has(id) && !passFilter(i)) {
+      const tab = WAIT_TABS.find(([k]) => k === tabOf(i.type));
+      toast(`"${(i.name || i.type).slice(0, 40)}" está en la espera, en la pestaña ${tab[1]}`);
+    }
+    if (gotItems) prevWait = new Set(all.map(([id]) => id));
     if (Math.abs(bottom - waitBottom) > 0.5) { waitBottom = bottom; if (zoom) applyBoard(); }   // la espera puede pedir más alto
   }
   const relayout = () => { computeLayout(); S.items.render(scenes.items); };
@@ -1124,6 +1144,13 @@ async function bootMod() {
   };
   $$('[data-zone]').forEach(b => b.onclick = () => { applyZone(b.dataset.zone); relayout(); });
   $$('[data-wview]').forEach(b => b.onclick = () => setWaitView(b.dataset.wview));
+  const paintWaitTabs = () => $$('[data-wfilter]').forEach(b => b.classList.toggle('active', b.dataset.wfilter === waitFilter));
+  $$('[data-wfilter]').forEach(b => b.onclick = () => {
+    waitFilter = b.dataset.wfilter; try { localStorage.setItem('livedrop-waitFilter', waitFilter); } catch {}
+    paintWaitTabs(); relayout();
+    $('#workspace').scrollTo({ top: 0, behavior: 'smooth' });       // la espera empieza arriba
+  });
+  paintWaitTabs();
   // Mover la escena por el área de trabajo (pestaña de arriba) y fijarla con 📌
   const tab = $('#scene-tab'), pinBtn = $('#scene-pin');
   const showPin = () => {
@@ -1783,7 +1810,7 @@ async function bootMod() {
     for (const [k, v] of Object.entries(raw[sc])) if (v && v.type) n[k] = norm(v);
     scenes[sc] = n;
     if (sc === target) { items = n; if (sel && !items[sel]) sel = null; }
-    if (sc === 'items') computeLayout();
+    if (sc === 'items') { computeLayout(); gotItems = true; if (!prevWait) prevWait = new Set(waitAll().map(([id]) => id)); }
     S[sc].render(n, num(raw[sc]._fx?.at, 0));
     if (sc === target) { if (drag) panelsDirty = true; else { renderLayers(); renderProps(); } }
   }, errToast);

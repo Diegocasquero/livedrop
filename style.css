@@ -266,3 +266,11 @@ html.obs #toast-wrap { display: none; }
 .lg-body { padding-top: 6px; }
 .lg.closed .lg-body { display: none; }
 .lg.closed .lg-arrow { transform: rotate(-90deg); }
+
+/* Cinta de formatos de la zona de espera */
+.wait-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 10px; }
+.wait-tabs .btn { display: inline-flex; align-items: center; gap: 5px; }
+.wf-n { font-size: 10px; color: #a1a1aa; background: #27272a; border-radius: 999px; padding: 0 6px; min-width: 18px; text-align: center; }
+.wait-tabs .active .wf-n { background: rgba(255,255,255,.18); color: #fff; }
+.wait-tabs .wf-empty:not(.active) { opacity: .45; }
+.stage-preview .item.wait-filtered { display: none !important; }
