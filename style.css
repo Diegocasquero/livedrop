@@ -255,3 +255,14 @@ html.obs #toast-wrap { display: none; }
 }
 #scene-pin:hover { background: rgba(0,0,0,.45); }
 .scene-tab.pinned #scene-pin { background: #fff; color: #7f1d1d; border-color: #fff; }
+
+
+/* Capas agrupadas por formato */
+.lg { margin-bottom: 8px; }
+.lg-head { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 8px; background: #18181b; border: 1px solid #27272a; color: #e4e4e7; font: 600 13px Inter, sans-serif; cursor: pointer; position: sticky; top: 0; z-index: 2; }
+.lg-head:hover { background: #222226; }
+.lg-arrow { transition: transform .15s; display: inline-block; width: 12px; }
+.lg-count { margin-left: auto; font-weight: 500; font-size: 11px; color: #a1a1aa; background: #27272a; border-radius: 999px; padding: 1px 8px; }
+.lg-body { padding-top: 6px; }
+.lg.closed .lg-body { display: none; }
+.lg.closed .lg-arrow { transform: rotate(-90deg); }

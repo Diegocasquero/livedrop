@@ -33,7 +33,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const isMedia = t => t === 'video' || t === 'audio' || t === 'tts';   // tts = voz IA (se reproduce como audio)
 const MB = 1024 * 1024;
 // Versión de la app: el panel la publica en la sala y el OBS se recarga solo si tiene una más vieja.
-const APP_VERSION = 33;
+const APP_VERSION = 38;
 const MAX_TTS_VOL = 2;         // las voces IA pueden subir hasta 200%
 const TTS_DEFAULT_VOL = 1.15;  // y empiezan en 115%
 const DRIFT = 0.35;            // segundos de desfase tolerados antes de corregir
@@ -963,6 +963,11 @@ async function bootMod() {
     sel = id && items[id] ? id : null;
     for (const n of S.items.nodes.values()) n.wrap.classList.toggle('selected', n.id === sel);
     renderLayers(); renderProps();
+    if (sel) {                                   // si su sección está cerrada, se abre y se muestra la fila
+      const sec = lgSecs[groupOf(items[sel].type)], row = rows.get(sel);
+      if (sec && sec.classList.contains('closed')) { sec.classList.remove('closed'); lgClosed[groupOf(items[sel].type)] = false; }
+      row?.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   /* ---------------- arrastrar y redimensionar ---------------- */
@@ -1305,16 +1310,42 @@ async function bootMod() {
     if (document.activeElement !== vol) vol.value = Math.round(it.volume * 100);
     $('.vol-label', row).textContent = Math.round(it.volume * 100) + '%';
   }
+  const LAYER_GROUPS = [
+    { key: 'video', label: '🎬 Videos' }, { key: 'image', label: '🖼️ Imágenes' }, { key: 'audio', label: '🔊 Audios' },
+    { key: 'tts', label: '🗣️ Voces IA' }, { key: 'text', label: '🔤 Textos' },
+  ];
+  const groupOf = t => LAYER_GROUPS.some(g => g.key === t) ? t : 'image';
+  let lgClosed = {}; try { lgClosed = JSON.parse(localStorage.getItem('livedrop-layerGroups') || '{}') || {}; } catch {}
+  const lgSecs = {};
+  function layerSection(g) {
+    if (lgSecs[g.key]) return lgSecs[g.key];
+    const sec = document.createElement('section'); sec.className = 'lg'; sec.dataset.group = g.key;
+    sec.innerHTML = `<button type="button" class="lg-head"><span class="lg-arrow">▾</span> ${g.label} <span class="lg-count"></span></button><div class="lg-body space-y-2"></div>`;
+    sec.classList.toggle('closed', !!lgClosed[g.key]);
+    sec.querySelector('.lg-head').onclick = () => {
+      lgClosed[g.key] = !lgClosed[g.key]; sec.classList.toggle('closed', lgClosed[g.key]);
+      try { localStorage.setItem('livedrop-layerGroups', JSON.stringify(lgClosed)); } catch {}
+    };
+    layersEl.append(sec);                                  // se crean en el orden de LAYER_GROUPS
+    return (lgSecs[g.key] = sec);
+  }
   function renderLayers() {
     const sorted = Object.entries(items).sort((a, b) => b[1].z - a[1].z || (b[1].createdAt || 0) - (a[1].createdAt || 0));
     for (const [id, row] of rows) if (!items[id]) { row.remove(); rows.delete(id); }
     for (const [id, it] of sorted) {
       let row = rows.get(id);
-      if (!row) { row = document.createElement('div'); row.className = 'layer'; row.dataset.id = id; row.innerHTML = ROW_HTML; rows.set(id, row); layersEl.append(row); }
+      if (!row) { row = document.createElement('div'); row.className = 'layer'; row.dataset.id = id; row.innerHTML = ROW_HTML; rows.set(id, row); }
       updateRow(row, id, it);
     }
-    const current = [...layersEl.children].map(r => r.dataset.id);
-    if (current.join() !== sorted.map(s => s[0]).join()) sorted.forEach(([id]) => layersEl.append(rows.get(id)));
+    // cada formato en su propia sección (videos, imágenes, audios, voces IA, textos)
+    for (const g of LAYER_GROUPS) {
+      const sec = layerSection(g), body = sec.querySelector('.lg-body');
+      const ids = sorted.filter(([, i]) => groupOf(i.type) === g.key).map(([id]) => id);
+      sec.hidden = !ids.length;
+      sec.querySelector('.lg-count').textContent = ids.length;
+      const cur = [...body.children].map(r => r.dataset.id);
+      if (cur.join() !== ids.join()) ids.forEach(id => body.append(rows.get(id)));
+    }
     $('#layers-empty').hidden = sorted.length > 0;
     const onS = sorted.filter(([, i]) => inCanvas(i)).length, onW = sorted.filter(([, i]) => isWait(i)).length;
     $('#layer-count').textContent = sorted.length ? `${onS} en escena · ${onW} en espera · ${sorted.length - onS - onW} libres` : '';
@@ -1759,6 +1790,7 @@ async function bootMod() {
 
   setTimeout(gcMedia, 3000);
 }
+
 
 /* ------------------------------ arranque ------------------------------ */
 if (VIEW === 'obs') bootObs();
